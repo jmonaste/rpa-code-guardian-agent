@@ -1,0 +1,14 @@
+%% Figure 6. Separating the workflow from the data
+flowchart TB
+  subgraph RISK["Risk: credential travels with the workflow"]
+    direction TB
+    A1["Ana (project A) shares her workflow<br/>with pg-rag-a still inside"] --> A2["Ben (project B) runs it<br/>the DB sees role rag_a"] --> A3["Ben reads Ana's data<br/>although nobody granted it"]
+  end
+  subgraph TARGET["Target: workflow travels, data stays"]
+    direction TB
+    B1["Ana shares a template<br/>JSON without credentials, or via CI/CD"] --> B2["Ben imports it into project B<br/>it runs with pg-rag-b, role rag_b"] --> B3["Ben reads his own data<br/>+ shared with him + for everyone"]
+  end
+  classDef bad fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
+  classDef good fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  class A3 bad
+  class B3 good

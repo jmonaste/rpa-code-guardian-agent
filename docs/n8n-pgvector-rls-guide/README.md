@@ -1,0 +1,57 @@
+# n8n + PostgreSQL/pgvector: data access, onboarding and row-level security
+
+An illustrated design guide for connecting **n8n** workflows (RAG, AI agents, chat memory) to a shared **PostgreSQL + pgvector** database in an enterprise setting, without giving business users personal database accounts.
+
+It covers:
+
+- **Isolation per n8n project**: one credential, one DB role and one schema per project, with `search_path` so the PGVector node works unchanged.
+- **The three gates** every query passes (CONNECT, GRANT, RLS) and what happens when each one says no.
+- **Connecting n8n in queue mode**: TLS and the CA bundle in every worker, connection budgets.
+- **Onboarding and offboarding** a project, with an SQL template.
+- **Row-level security**: when you need it, and why an approximate vector index can return fewer results than requested.
+- **Data scopes** (*mine*, *shared by me*, *for everyone*) and why the **workflow must be separated from the data**.
+- **Who is the caller?** Project identity versus person identity, and what each option needs.
+
+> Design proposal for discussion. Generic example: hosts, names and organisation details are placeholders.
+
+## Contents
+
+| Path | What |
+|---|---|
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (9 pages, with references) |
+| `diagrams/*.mmd` | The seven figures as Mermaid sources |
+| `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
+
+## Diagrams
+
+| File | Figure |
+|---|---|
+| `01_big_picture.mmd` | One project = one credential = one DB role = one schema |
+| `02_three_gates.mmd` | CONNECT → GRANT → RLS |
+| `03_queue_mode_connection.mmd` | main and workers connecting over TLS |
+| `04_rls_fewer_results.mmd` | HNSW picks first, RLS filters after |
+| `05_data_scopes.mmd` | Mine, shared by me, for everyone |
+| `06_workflow_vs_data.mmd` | Sharing a workflow with vs. without its credential |
+| `07_caller_options.mmd` | Project as caller vs. person as caller |
+
+Render them on GitHub by pasting into a `mermaid` code block, or locally with `npx @mermaid-js/mermaid-cli -i file.mmd -o file.svg`.
+
+## References
+
+Official documentation the guide relies on (numbers match the `[n]` markers in the PDF):
+
+1. [n8n — Share credentials securely](https://docs.n8n.io/administer/manage-credentials/share-credentials-securely)
+2. [n8n — Share workflows with others](https://docs.n8n.io/build/manage-workflows/share-with-others)
+3. [n8n — Use personal credentials in projects](https://docs.n8n.io/administer/manage-credentials/use-personal-credentials-in-projects)
+4. [n8n — End-user credentials](https://docs.n8n.io/administer/manage-credentials/end-user-credentials)
+5. [n8n — PGVector Vector Store node](https://docs.n8n.io/integrations/builtin/cluster-nodes/root-nodes/n8n-nodes-langchain.vectorstorepgvector/)
+6. [n8n — Queue mode](https://docs.n8n.io/hosting/scaling/queue-mode/)
+7. [PostgreSQL — Row Security Policies](https://www.postgresql.org/docs/current/ddl-rowsecurity.html)
+8. [PostgreSQL — CREATE POLICY](https://www.postgresql.org/docs/current/sql-createpolicy.html)
+9. [PostgreSQL — Schemas and the search path](https://www.postgresql.org/docs/current/ddl-schemas.html)
+10. [PostgreSQL — Privileges](https://www.postgresql.org/docs/current/ddl-priv.html)
+11. [PostgreSQL 16 release notes — CREATEROLE restrictions](https://www.postgresql.org/docs/16/release-16.html)
+12. [PostgreSQL — CREATE FUNCTION (SECURITY DEFINER)](https://www.postgresql.org/docs/current/sql-createfunction.html)
+13. [pgvector README](https://github.com/pgvector/pgvector)
+
+n8n behaviour can differ between versions; verify on the version you run.

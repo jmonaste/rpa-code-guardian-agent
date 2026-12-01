@@ -1,0 +1,16 @@
+%% Figure 7. Who is the caller seen by the database?
+flowchart TB
+  subgraph OA["Option A: the project is the caller"]
+    direction TB
+    a1["workflow runs in project B"] --> a2["DB sees current_user = rag_b"]
+    a3["works today, no new components<br/>mine = my project's data<br/>needs: share workflows as templates only"]
+  end
+  subgraph OB["Option B: the person is the caller"]
+    direction TB
+    b1["custom node knows who runs the workflow"] --> b2["passes app.user to the DB session"]
+    b3["true per-person access<br/>identity must come from n8n, not typed<br/>needs: own credential type + CI/CD rule against bypass"]
+  end
+  classDef a fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef b fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  class a1,a2,a3 a
+  class b1,b2,b3 b
