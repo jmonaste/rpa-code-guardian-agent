@@ -67,7 +67,7 @@ node -e "require('net').connect(<db-port>,'<db-host>').on('connect',()=>{console
 | Error | Layer | What to do |
 |---|---|---|
 | `ENOTFOUND` | DNS | Check the host name |
-| `ETIMEDOUT` | Network | Firewall or namespace egress not open to the DB host and port |
+| `ETIMEDOUT` | Network | Firewall or namespace egress not open to the DB host and port. See [Troubleshooting `ETIMEDOUT`](TROUBLESHOOTING-ETIMEDOUT.md) |
 | `ECONNREFUSED` | Network | Host reachable, but wrong port or instance down |
 | `no pg_hba.conf entry` | DB access rules | DB team must allow the cluster's egress IP in `pg_hba` |
 | `password authentication failed` | Login | Wrong user or password; initial passwords often must be changed |
