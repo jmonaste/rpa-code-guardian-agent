@@ -1,0 +1,22 @@
+%% Figure 1. One project = one credential = one DB role = one schema
+flowchart TB
+  subgraph N8N["n8n on OpenShift (main + workers)"]
+    PA["Project A<br/>credential pg-rag-a<br/>members use it, cannot read it"]
+    PB["Project B<br/>credential pg-rag-b<br/>members use it, cannot read it"]
+  end
+  subgraph UC["PostgreSQL use-case DB (pgvector)"]
+    SA["schema proj_a<br/>vectors + chat memory"]
+    SB["schema proj_b<br/>vectors + chat memory"]
+    KB["schema shared_kb (optional)<br/>one table, RLS decides which rows each role sees"]
+  end
+  APP[("PostgreSQL app DB<br/>n8n's own state")]
+  PA -- "role rag_a (TLS)" --> SA
+  PB -- "role rag_b (TLS)" --> SB
+  PA -. "denied" .-x SB
+  PB -. "never reachable" .-x APP
+  classDef proj fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef shared fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  classDef closed fill:#F1EFE8,stroke:#5F5E5A,color:#444441,stroke-dasharray:4 3
+  class PA,PB,SA,SB proj
+  class KB shared
+  class APP closed

@@ -1,0 +1,17 @@
+%% Figure 5. Three data scopes
+flowchart TB
+  MINE["Mine<br/>data I loaded<br/>only I can read it"]
+  SHARED["Shared by me<br/>my data, granted to named people or groups<br/>I decide and can revoke"]
+  PUBLIC["For everyone<br/>published to all users<br/>within the classification ceiling"]
+  READ["What my workflow can read =<br/>mine + shared with me + for everyone"]
+  MINE --> READ
+  SHARED --> READ
+  PUBLIC --> READ
+  classDef mine fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef shared fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  classDef pub fill:#FAEEDA,stroke:#854F0B,color:#633806
+  classDef total fill:#1F3864,stroke:#1F3864,color:#FFFFFF
+  class MINE mine
+  class SHARED shared
+  class PUBLIC pub
+  class READ total

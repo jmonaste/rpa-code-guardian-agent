@@ -1,0 +1,16 @@
+%% Figure 3. In queue mode the DB nodes run in the workers
+flowchart LR
+  subgraph NS["OpenShift namespace (queue mode)"]
+    M["main<br/>editor UI, Test connection"]
+    W1["worker 1<br/>runs PGVector / Postgres nodes"]
+    W2["worker 2<br/>runs PGVector / Postgres nodes"]
+  end
+  DB[("use-case DB<br/>managed PostgreSQL<br/>non-default port")]
+  M -- "TLS, CA bundle in pod" --> DB
+  W1 -- "TLS, CA bundle in pod" --> DB
+  W2 -- "TLS, CA bundle in pod" --> DB
+  FW["egress firewall rule:<br/>namespace to DB host"] -.- DB
+  classDef pod fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  classDef note fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class M,W1,W2 pod
+  class FW note

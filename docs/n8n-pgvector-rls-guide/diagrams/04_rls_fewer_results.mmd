@@ -1,0 +1,16 @@
+%% Figure 4. The index chooses first, RLS filters after
+flowchart LR
+  Q["Agent asks<br/>top 5 chunks"] --> IDX["HNSW index picks<br/>the 5 nearest"]
+  IDX --> R1["1 visible"]
+  IDX --> R2["2 hidden by RLS"]
+  IDX --> R3["3 visible"]
+  IDX --> R4["4 hidden by RLS"]
+  IDX --> R5["5 hidden by RLS"]
+  R1 --> OUT["Agent gets 2, not 5<br/>fix: pgvector 0.8+ iterative scan"]
+  R3 --> OUT
+  classDef ok fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef no fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
+  classDef warn fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class R1,R3 ok
+  class R2,R4,R5 no
+  class OUT warn
