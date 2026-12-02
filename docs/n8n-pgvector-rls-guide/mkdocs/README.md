@@ -1,14 +1,22 @@
 # MkDocs page version
 
-[`n8n-pgvector-acceso-datos.md`](n8n-pgvector-acceso-datos.md) is the content of the illustrated PDF guide as a single Markdown page, in Spanish, ready to copy into a **MkDocs (Material theme)** site. The diagrams are inline Mermaid blocks, so the page has no image files.
+The content of the illustrated PDF guide as a single Markdown page, ready to copy into a **MkDocs (Material theme)** site:
+
+| File | Language |
+|---|---|
+| [`n8n-pgvector-data-access.md`](n8n-pgvector-data-access.md) | English |
+| [`n8n-pgvector-acceso-datos.md`](n8n-pgvector-acceso-datos.md) | Spanish |
+
+Both pages have the same content and structure. The diagrams are inline Mermaid blocks, so the page has no image files.
 
 ## 1. Copy the page
 
-Copy the file into your site's `docs/` folder and add it to `nav` if you use one:
+Copy one or both files into your site's `docs/` folder and add them to `nav` if you use one:
 
 ```yaml
 nav:
-  - n8n + pgvector: n8n-pgvector-acceso-datos.md
+  - n8n + pgvector (EN): n8n-pgvector-data-access.md
+  - n8n + pgvector (ES): n8n-pgvector-acceso-datos.md
 ```
 
 ## 2. Enable the extensions it uses
