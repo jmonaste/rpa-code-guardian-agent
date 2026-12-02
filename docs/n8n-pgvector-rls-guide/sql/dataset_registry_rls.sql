@@ -1,5 +1,6 @@
 -- n8n use-case DB - dataset registry with row-level security (option A: the project role is the caller)
--- Tested on PostgreSQL 16 with pgvector 0.6. Run as <admin-role> on <usecase-db>.
+-- Tested on PostgreSQL 15.20 with pgvector 0.8.0, and on PostgreSQL 16 with pgvector 0.6.
+-- Run as <admin-role> on <usecase-db>.
 -- Placeholders: <admin-role>, <dims>, <max-rank>
 --
 -- Scopes: a row is visible if the caller owns its dataset, the dataset is public,

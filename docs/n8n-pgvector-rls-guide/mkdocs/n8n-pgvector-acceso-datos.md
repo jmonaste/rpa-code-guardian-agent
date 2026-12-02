@@ -3,7 +3,7 @@
 Guía ilustrada del diseño de acceso a la base de datos de casos de uso: conexión para RAG, alta de proyectos, seguridad a nivel de fila (RLS) y ámbitos de datos.
 
 !!! info "Estado"
-    **Propuesta de diseño para discusión.** Alcance: la base PostgreSQL que usan los flujos de n8n para sus propios datos (`<usecase-db>`, con pgvector). La base de la aplicación de n8n (`<app-db>`) queda cerrada. Los hosts, nombres y credenciales son marcadores `<...>`.
+    **Propuesta de diseño para discusión.** Alcance: la base PostgreSQL que usan los flujos de n8n para sus propios datos (`<usecase-db>`, con pgvector). La base de la aplicación de n8n (`<app-db>`) queda cerrada. Los hosts, nombres y credenciales son marcadores `<...>`. **Versión objetivo: PostgreSQL 15**; todo se ha probado en PostgreSQL 15.20 con pgvector 0.8.0, y también en PostgreSQL 16 con pgvector 0.6.
 
 ## 1. La idea en una imagen
 
@@ -179,6 +179,8 @@ El espacio personal de cada usuario es un proyecto personal. Recomendación:
 Las credenciales **deben** rotar: periódicamente, según exija la política de seguridad, y de inmediato si se sospecha una exposición. Dos formas:
 
 1. **Rotación por script.** Nueva contraseña → `ALTER ROLE … PASSWORD` [18] → actualizar la credencial con la API pública (`PATCH /credentials/{id}`) [15] → guardarla en el almacén. Para evitar ejecuciones fallidas durante el cambio, cada proyecto tiene **dos logins** (`rag_a_1`, `rag_a_2`) miembros de un **rol de grupo** `rag_a` (`NOLOGIN`) que tiene todos los permisos [17]. Se rota el login que no se usa, se apunta la credencial a él y luego se desactiva el anterior.
+
+    En **PostgreSQL 15**, el admin de la plataforma no puede cambiar la contraseña de otro rol sin `CREATEROLE`. Por eso el script de rotación se conecta **como el login que no se usa** y cambia su propia contraseña (`ALTER ROLE CURRENT_USER PASSWORD …`), algo que cualquier rol puede hacer [18].
 2. **Secretos externos** (n8n Enterprise). Los campos de la credencial referencian `{{ $secrets.<vault>.<secret> }}` [16]. Entre los almacenes admitidos está HashiCorp Vault [16], y un vault de proyecto limita sus secretos a las credenciales de ese proyecto [16]. La rotación pasa entonces a hacerse en el vault. La documentación no dice cada cuánto vuelve a leer n8n los secretos, así que hay que probarlo antes de confiar en ello.
 
 ### Qué nodo de n8n para qué
@@ -193,32 +195,49 @@ Las credenciales **deben** rotar: periódicamente, según exija la política de 
 ## 4. Alta de un proyecto, paso a paso
 
 1. **Intake aprobado** (responsable del caso de uso): caso de uso, proyecto de n8n, propietario de los datos, **clasificación**, fuentes y retención.
-2. **Crear o asignar el rol** (equipo de plataforma): `rag_<proj>_<env>`. Las opciones están más abajo.
-3. **Ejecutar el SQL de alta** (equipo de plataforma): esquema, grants, `search_path`, tablas e índices creados de antemano y un comentario en el esquema con propietario y clasificación. Plantilla: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
-4. **Crear la credencial en n8n** (equipo de plataforma): contraseña al almacén y credencial compartida **solo** con ese proyecto.
-5. **Probar el aislamiento** (equipo de plataforma): insertar y recuperar funcionan, y leer el esquema de otro proyecto da *permission denied*.
-6. **Construir con plantillas** (equipo del caso de uso): plantillas de carga y de consulta, sin cambios.
-7. **Registrar** (equipo de plataforma): proyecto, rol, esquema, clasificación, propietario y fecha.
+2. **Obtener los roles** (equipo de BBDD, parte A de la plantilla): un rol de grupo `rag_<proj>_<env>` y dos logins, con `ADMIN OPTION` sobre el grupo para el admin de la plataforma. Las opciones están más abajo.
+3. **Ejecutar el SQL de alta** (equipo de plataforma, parte B): pertenencias, esquema, permisos al rol de grupo, tablas e índices creados de antemano y un comentario en el esquema con propietario y clasificación. Plantilla: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
+4. **Primer acceso de cada login del proyecto** (equipo de plataforma, parte C): conectarse como cada login, cambiar la contraseña inicial y fijar su propio `search_path`. En PostgreSQL 15 solo puede hacerlo el propio rol (o uno con `CREATEROLE`).
+5. **Crear la credencial en n8n** (equipo de plataforma): contraseña al almacén y credencial compartida **solo** con ese proyecto.
+6. **Probar el aislamiento** (equipo de plataforma): insertar y recuperar funcionan, y leer el esquema de otro proyecto da *permission denied*.
+7. **Construir con plantillas** (equipo del caso de uso): plantillas de carga y de consulta, sin cambios.
+8. **Registrar** (equipo de plataforma): proyecto, roles, esquema, clasificación, propietario y fecha.
 
 ### ¿Puede el equipo de plataforma crear los roles?
 
-Sí, de varias formas. El esquema, las tablas y los permisos ya son nuestros. Solo crear **logins** necesita permisos adicionales.
+En parte. El esquema, las tablas y los permisos ya son nuestros. Crear **roles** necesita permisos adicionales.
+
+!!! info "Qué permite PostgreSQL 15 (probado en 15.20)"
+    | Acción del admin de la plataforma **sin** `CREATEROLE` | PostgreSQL 15 |
+    |---|---|
+    | Crear un rol | ❌ *permission denied to create role* |
+    | Cambiar la contraseña de otro rol | ❌ *permission denied* |
+    | Fijar el `search_path` de otro rol | ❌ *permission denied* |
+    | Añadir o quitar miembros de un grupo sobre el que tiene `ADMIN OPTION` | ✅ |
+    | Conceder permisos sobre sus propios esquemas, tablas y funciones | ✅ |
+
+    | Acción de un login de proyecto **sobre sí mismo** | PostgreSQL 15 |
+    |---|---|
+    | Cambiar su propia contraseña | ✅ |
+    | Fijar su propio `search_path` | ✅ |
+
+    Por eso la plantilla se divide en una parte del equipo de BBDD (crear roles), una de la plataforma (pertenencias, esquema, permisos) y una que cada login ejecuta una vez sobre sí mismo.
 
 | Opción | Cómo funciona | Riesgo | Esfuerzo |
 |---|---|---|---|
 | A. Una petición por rol | El equipo de BBDD crea cada rol | Ninguno añadido | Lento: una petición por proyecto |
 | B. `CREATEROLE` para la plataforma | El equipo de BBDD da `CREATEROLE` al rol de admin de la plataforma | Antes de PostgreSQL 16 puede modificar **cualquier** rol que no sea superusuario en la instancia, incluido el de la base de la aplicación [11]. Desde la 16 solo gestiona los roles que creó o administra [11] | Rápido |
-| C. Bolsa de roles creados de antemano | El equipo de BBDD crea una vez un lote de logins (`rag_p01`…`rag_p20`) sin privilegios. Asignamos uno a cada proyecto, le damos su esquema y le ponemos contraseña nueva, porque un rol puede cambiar su propia contraseña [18] | Sin privilegios añadidos. Cuando se acaba la bolsa, una petición para otro lote | Una petición por lote |
+| C. Bolsa de roles creados de antemano | El equipo de BBDD crea una vez un lote de conjuntos **grupo + dos logins** (`rag_p01`, `rag_p01_1`, `rag_p01_2` … `rag_p20`), con `ADMIN OPTION` sobre cada grupo para el admin de la plataforma. Asignamos un conjunto a cada proyecto, damos al grupo su esquema y cada login pone su propia contraseña nueva, porque un rol puede cambiar su propia contraseña [18] | Sin privilegios añadidos. Los nombres de los roles no son los del proyecto, así que el registro de altas relaciona conjunto → proyecto. Cuando se acaba la bolsa, una petición para otro lote | Una petición por lote |
 | D. Función "dispensadora" de roles | Un DBA crea una función `SECURITY DEFINER` [12], propiedad de un rol con `CREATEROLE`, que solo crea roles `rag_*` con atributos fijos. Nosotros solo tenemos `EXECUTE` | Acotado: no podemos tocar otros roles | Trabajo puntual del DBA |
 
-**Recomendación:** C ahora, sin privilegios nuevos ni peticiones por proyecto. Más adelante, D, o B en PostgreSQL 16+ con la base de casos de uso en su propia instancia.
+**Recomendación para PostgreSQL 15:** C ahora (sin privilegios nuevos ni peticiones por proyecto), o A mientras haya pocos proyectos. **No usar B en PostgreSQL 15**: ahí `CREATEROLE` puede modificar cualquier rol que no sea superusuario en la instancia. D es la opción a largo plazo. B solo sería aceptable tras actualizar a PostgreSQL 16+, con la base de casos de uso en su propia instancia.
 
 ### Baja automatizada
 
 La baja se puede automatizar salvo los pasos que necesitan permisos del equipo de BBDD:
 
 1. **n8n:** borrar la credencial con la API pública (`DELETE /credentials/{id}`) [15].
-2. **Rol:** con la opción C, poner una contraseña aleatoria que nadie guarda y retirar sus permisos; el rol vuelve a la bolsa. Con B o D, `NOLOGIN` y después `DROP ROLE`. Con A, una petición.
+2. **Rol:** quitar a los logins su pertenencia al grupo del proyecto (`REVOKE rag_<proj> FROM rag_<proj>_1, rag_<proj>_2`). El admin de la plataforma puede hacerlo en PostgreSQL 15 gracias a `ADMIN OPTION`, y el acceso termina al instante: probado, la siguiente conexión falla con *permission denied for database*. Después, el equipo de BBDD borra los roles o devuelve el conjunto a la bolsa, en una petición agrupada.
 3. **Datos:** registrar una fecha `drop_after` del esquema en el registro. Un trabajo periódico de administración borra los esquemas que superan su retención. Los esquemas son nuestros, así que no hace falta petición.
 4. **Disparo y registro:** se lanza desde el intake (proyecto cerrado) como flujo de n8n solo para administradores o como trabajo de CI, y se registra cada paso.
 
@@ -363,7 +382,7 @@ USING ( d.classification_rank <= kb.max_rank()        -- techo de clasificación
 - **Quién llama, dentro de las funciones:** en una función `SECURITY DEFINER`, `current_user` es el propietario de la función [12]. Por eso quien llama se toma de `session_user`, el login con el que conectó n8n. Propietarios y principales son el **rol de grupo** del proyecto, así que los dos logins del patrón de rotación ven los mismos datos.
 
 !!! example "Implementación de referencia probada"
-    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implementa este modelo (opción A) y recoge las comprobaciones que superó en PostgreSQL 16 con pgvector 0.6. Cada proyecto carga solo en sus datasets. Se rechazan las cargas por encima del techo y en datasets no registrados. Solo el propietario concede, y conceder o retirar se nota en la siguiente consulta. La búsqueda por similitud solo devuelve filas visibles, y un segundo login del mismo grupo ve lo mismo.
+    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implementa este modelo (opción A) y recoge las comprobaciones que superó en PostgreSQL 15.20 con pgvector 0.8.0 (y en PostgreSQL 16). Cada proyecto carga solo en sus datasets. Se rechazan las cargas por encima del techo y en datasets no registrados. Solo el propietario concede, y conceder o retirar se nota en la siguiente consulta. La búsqueda por similitud solo devuelve filas visibles, y un segundo login del mismo grupo ve lo mismo.
 
 ### 6.4 Cómo se gestionan los metadatos
 
@@ -431,7 +450,7 @@ Propuesta: empezar por A y diseñar el registro para que un principal pueda ser 
 
 ## 7. Puerta 3 (RLS): implementación y operación diaria
 
-Esta sección convierte §5 y §6 en un sistema que funciona y se puede operar. Todo lo que aparece aquí se ha probado en PostgreSQL 16 con pgvector 0.6. Ficheros del repositorio:
+Esta sección convierte §5 y §6 en un sistema que funciona y se puede operar. Todo lo que aparece aquí se ha probado en **PostgreSQL 15.20 con pgvector 0.8.0** (la versión objetivo), y también en PostgreSQL 16 con pgvector 0.6. Ficheros del repositorio:
 
 | Fichero | Para qué sirve |
 |---|---|
@@ -473,8 +492,8 @@ Las reglas detrás del diagrama, según la documentación de PostgreSQL [7]:
 | Rol | Tipo | Lo usa | Qué ve |
 |---|---|---|---|
 | Admin de plataforma (p. ej. `<admin-role>`) | Login, propietario de `kb` | Equipo de plataforma, solo migraciones. **Nunca se configura en n8n** | Filtrado como todos (FORCE), salvo a través de los dos roles siguientes |
-| `kb_auditor` | Grupo (NOLOGIN) | Comprobaciones de salud y revisiones de accesos | Todas las filas, solo lectura, mediante una política dirigida solo a este rol |
-| `kb_maintainer` | Grupo (NOLOGIN) | Purga por retención, bajas, peticiones de borrado | Todas las filas, lectura y borrado |
+| `kb_auditor` | Grupo (NOLOGIN), lo crea el equipo de BBDD en PostgreSQL 15 | Comprobaciones de salud y revisiones de accesos | Todas las filas, solo lectura, mediante una política dirigida solo a este rol |
+| `kb_maintainer` | Grupo (NOLOGIN), lo crea el equipo de BBDD en PostgreSQL 15 | Purga por retención, bajas, peticiones de borrado | Todas las filas, lectura y borrado |
 | `rag_<proj>` | Grupo (NOLOGIN) | Propietario y principal en el registro | Míos + compartidos conmigo + públicos |
 | `rag_<proj>_1`, `rag_<proj>_2` | Login, miembro de `rag_<proj>` | La credencial de n8n del proyecto (dos logins para rotar) | Lo mismo que su grupo |
 | Rol del nodo (opción B, §9) | Login | Solo el nodo propio | Nada directamente: solo puede ejecutar dos funciones |
@@ -530,7 +549,7 @@ Las reglas detrás del diagrama, según la documentación de PostgreSQL [7]:
 7. **Añadir los objetos de operación** (`dataset_registry_ops.sql`):
     - un trigger de auditoría en `datasets` y `grants`;
     - un trigger que sella `ingested_by` e `ingested_at` en cada fila de vectores;
-    - los roles `kb_auditor` y `kb_maintainer` con sus políticas dirigidas;
+    - los roles `kb_auditor` y `kb_maintainer` con sus políticas dirigidas. En PostgreSQL 15 los dos roles los crea el equipo de BBDD y da al admin de la plataforma `ADMIN OPTION` sobre ellos; las políticas y los permisos son nuestros;
     - la vista `kb.access_matrix`, creada con `security_invoker = true`. Sin eso, una vista comprueba las tablas con los permisos y las políticas de su **propietario** [28].
 
 8. **Ejecutar la batería de pruebas** y dejarla en CI:
@@ -549,12 +568,12 @@ Las reglas detrás del diagrama, según la documentación de PostgreSQL [7]:
     - auditoría: el sello de quién carga y el rastro de concesiones y retiradas;
     - configuración: ningún rol se salta la RLS, `FORCE` está activado y los roles de proyecto no son auditores ni mantenedores.
 
-    Probado en PostgreSQL 16: 21 de 21 superadas. Al desactivar `FORCE` a propósito, la batería detectó el fallo.
+    Probado en PostgreSQL 15.20 con pgvector 0.8.0: 21 de 21 superadas. También 21 de 21 en PostgreSQL 16. Al desactivar `FORCE` a propósito, la batería detectó el fallo.
 
 ### 7.4 Rendimiento
 
 - **Indexar la clave del cruce:** un índice de expresión sobre `(metadata ->> 'dataset_id')`, además del índice HNSW sobre `embedding`.
-- **Menos resultados que `k`:** el índice HNSW elige primero las filas más cercanas y la RLS filtra después (§5). Solución: búsqueda iterativa de pgvector 0.8+ o subir `hnsw.ef_search`.
+- **Menos resultados que `k`:** el índice HNSW elige primero las filas más cercanas y la RLS filtra después (§5). Solución: búsqueda iterativa de pgvector 0.8+ (`SET hnsw.iterative_scan = relaxed_order`, disponible en PostgreSQL 15 con pgvector 0.8.0) o subir `hnsw.ef_search`.
 - **Medir con el rol real:** hay que lanzar `EXPLAIN ANALYZE` conectado como login de proyecto, no como admin, para que entren las políticas.
 - **Funciones auxiliares sencillas.** Si el número de datasets crece mucho, una opción para medir es calcular una sola vez por consulta los `dataset_id` visibles para quien llama (una función que los devuelve, dentro de una subconsulta escalar) y comparar con `= ANY (...)`. No está probado aquí.
 
@@ -569,7 +588,7 @@ Las reglas detrás del diagrama, según la documentación de PostgreSQL [7]:
 | Publicar "para todos" | Lo pide el propietario y lo aprueba la plataforma | `UPDATE kb.datasets SET scope = 'public'` tras la aprobación (auditado) | Bajo demanda |
 | Reclasificar | Propietario de los datos o Seguridad | `UPDATE kb.datasets SET classification_rank = …`; efecto inmediato | Bajo demanda |
 | Cambiar el techo del entorno | Seguridad, por petición de cambio | Sustituir `kb.max_rank()` | Raro |
-| Se va un propietario o un proyecto | Equipo de plataforma | Transferir `owner`, borrar sus concesiones y fijar retención | Baja |
+| Se va un propietario o un proyecto | Equipo de plataforma | Transferir `owner`, borrar sus concesiones y fijar retención; quitar a los logins su pertenencia al grupo | Baja |
 | Purga por retención | Trabajo programado como `kb_maintainer` | Borrar los vectores por `dataset_id` y después la entrada del registro | Diaria o semanal |
 | Petición de borrado de datos | Equipo de plataforma como `kb_maintainer` | Borrar por `dataset_id` o por `source` | Bajo demanda |
 | Revisión de accesos | Propietarios de los datos + Seguridad | `kb.access_matrix`; reconfirmar las concesiones de más de 180 días | Trimestral |
@@ -680,7 +699,7 @@ flowchart TB
 
 ### 9.2 Enfoque 2: nodo programático con tipo de credencial propio (núcleo recomendado)
 
-**Construcción.** Se genera con la CLI oficial; la plantilla "Other" crea un nodo de **estilo programático** con total flexibilidad [20][21]. Hay un punto de partida probado en [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). Compila contra `n8n-workflow` 2.44.2, y su contrato SQL se ha probado en PostgreSQL 16 con pgvector 0.6.
+**Construcción.** Se genera con la CLI oficial; la plantilla "Other" crea un nodo de **estilo programático** con total flexibilidad [20][21]. Hay un punto de partida probado en [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). Compila contra `n8n-workflow` 2.44.2, y su contrato SQL se ha probado en PostgreSQL 15.20 con pgvector 0.8.0 (y en PostgreSQL 16).
 
 **Reglas de diseño**
 
