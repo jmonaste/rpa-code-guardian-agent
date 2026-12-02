@@ -1,6 +1,6 @@
 -- n8n use-case DB - day-to-day operations for the dataset registry with RLS
 -- Run AFTER dataset_registry_rls.sql, as <admin-role> on <usecase-db>.
--- Tested on PostgreSQL 16 with pgvector 0.6.
+-- Tested on PostgreSQL 15.20 with pgvector 0.8.0, and on PostgreSQL 16 with pgvector 0.6.
 -- Placeholders: <admin-role>, <auditor-login>
 -- The admin login used by the tests and by operations must be a member of kb_auditor and kb_maintainer.
 
@@ -40,9 +40,13 @@ END $$;
 CREATE TRIGGER vectors_stamp BEFORE INSERT ON kb.n8n_vectors
   FOR EACH ROW EXECUTE FUNCTION kb.stamp_row();
 
+-- ===== 0. DB team (PostgreSQL 15: the platform admin has no CREATEROLE) =====
+-- CREATE ROLE kb_auditor NOLOGIN;
+-- CREATE ROLE kb_maintainer NOLOGIN;
+-- GRANT kb_auditor, kb_maintainer TO <admin-role> WITH ADMIN OPTION;   -- admin can then add members
+
 -- ===== 3. Auditor: reads every row for health checks, never used by n8n =====
 -- A policy that targets only the auditor role. Project roles must never be members.
-CREATE ROLE kb_auditor NOLOGIN;
 GRANT USAGE ON SCHEMA kb TO kb_auditor;
 GRANT SELECT ON kb.n8n_vectors, kb.datasets, kb.grants, kb.audit_log TO kb_auditor;
 CREATE POLICY audit_read ON kb.n8n_vectors FOR SELECT TO kb_auditor USING (true);
@@ -50,7 +54,6 @@ CREATE POLICY audit_read ON kb.n8n_vectors FOR SELECT TO kb_auditor USING (true)
 
 -- ===== 3b. Maintainer: platform deletions (retention purge, offboarding, data deletion requests) =====
 -- With FORCE ROW LEVEL SECURITY even the table owner is filtered, so maintenance needs an explicit path.
-CREATE ROLE kb_maintainer NOLOGIN;
 GRANT USAGE ON SCHEMA kb TO kb_maintainer;
 GRANT SELECT, DELETE ON kb.n8n_vectors TO kb_maintainer;
 CREATE POLICY maintainer_read   ON kb.n8n_vectors FOR SELECT TO kb_maintainer USING (true);

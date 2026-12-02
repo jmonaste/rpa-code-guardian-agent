@@ -1,5 +1,6 @@
 -- Contract between the Governed Knowledge node and the database (option B: the person is the caller).
--- Tested on PostgreSQL 16 with pgvector 0.6. Run as <admin-role> on <usecase-db>.
+-- Tested on PostgreSQL 15.20 with pgvector 0.8.0, and on PostgreSQL 16 with pgvector 0.6.
+-- Run as <admin-role> on <usecase-db>.
 -- Placeholders: <admin-role>, <usecase-db>, <dims>, <max-rank>, <node-login-role>
 --
 -- The node's login role has NO table privileges: it can only EXECUTE kb.search and kb.ingest.

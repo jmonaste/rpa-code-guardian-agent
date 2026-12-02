@@ -3,7 +3,7 @@
 Illustrated guide to the access design for the use-case database: RAG connection, project onboarding, row-level security (RLS) and data scopes.
 
 !!! info "Status"
-    **Design proposal for discussion.** Scope: the PostgreSQL database that n8n workflows use for their own data (`<usecase-db>`, with pgvector). n8n's own application database (`<app-db>`) stays closed. Hosts, names and credentials are `<...>` placeholders.
+    **Design proposal for discussion.** Scope: the PostgreSQL database that n8n workflows use for their own data (`<usecase-db>`, with pgvector). n8n's own application database (`<app-db>`) stays closed. Hosts, names and credentials are `<...>` placeholders. **Target version: PostgreSQL 15**; everything was tested on PostgreSQL 15.20 with pgvector 0.8.0, and also on PostgreSQL 16 with pgvector 0.6.
 
 ## 1. The big idea in one picture
 
@@ -178,7 +178,9 @@ Each user's personal space is a personal project. Recommendation:
 
 Credentials **should** rotate: periodically, as the security policy requires, and immediately if exposure is suspected. Two ways:
 
-1. **Scripted rotation.** New password → `ALTER ROLE … PASSWORD` [18] → update the credential through the public API (`PATCH /credentials/{id}`) [15] → store it in the vault. To avoid failed executions during the switch, give each project **two login roles** (`rag_a_1`, `rag_a_2`) that are members of a **group role** `rag_a` (`NOLOGIN`) holding all the grants [17]. Rotate the idle login, point the credential at it, then disable the old one.
+1. **Scripted rotation.** New password → `ALTER ROLE … PASSWORD` [18] → update the credential through the public API (`PATCH /credentials/{id}`) [15] → store it in the vault. To avoid failed executions during the switch, give each project **two login roles** (`rag_a_1`, `rag_a_2`) that are members of a **group role** `rag_a` (`NOLOGIN`) holding all the grants [17]. Rotate the idle login, point the credential at it, and only then rotate the other one.
+
+    On **PostgreSQL 15**, the platform admin cannot change another role's password without `CREATEROLE`. So the rotation script connects **as the idle login** and changes its own password (`ALTER ROLE CURRENT_USER PASSWORD …`), which every role may do [18].
 2. **External secrets** (n8n Enterprise). Credential fields reference `{{ $secrets.<vault>.<secret> }}` [16]. Supported stores include HashiCorp Vault [16], and a project vault limits its secrets to that project's credentials [16]. Rotation then happens in the vault. The documentation does not state how often n8n re-reads secrets, so test it before relying on it.
 
 ### Which n8n node for what
@@ -193,32 +195,49 @@ Credentials **should** rotate: periodically, as the security policy requires, an
 ## 4. Onboarding a project, step by step
 
 1. **Approved intake** (use-case owner): use case, n8n project, data owner, **classification**, sources and retention.
-2. **Create or assign the role** (platform team): `rag_<proj>_<env>`. See below for the options.
-3. **Run the onboarding SQL** (platform team): schema, grants, `search_path`, pre-created tables and indexes, and a schema comment with owner and classification. Template: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
-4. **Create the n8n credential** (platform team): password into the vault; credential shared **only** with that project.
-5. **Prove isolation** (platform team): insert and retrieve work, and reading another project's schema gives *permission denied*.
-6. **Build from templates** (use-case team): ingest and query workflow templates, unchanged.
-7. **Register** (platform team): project, role, schema, classification, owner and date.
+2. **Get the roles** (DB team, part A of the template): a group role `rag_<proj>_<env>` and two logins, with `ADMIN OPTION` on the group for the platform admin. See below for the options.
+3. **Run the onboarding SQL** (platform team, part B): memberships, schema, grants to the group role, pre-created tables and indexes, and a schema comment with owner and classification. Template: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
+4. **First login of each project role** (platform team, part C): connect as each login, replace the initial password and set its own `search_path`. On PostgreSQL 15 only the role itself (or a role with `CREATEROLE`) can do this.
+5. **Create the n8n credential** (platform team): password into the vault; credential shared **only** with that project.
+6. **Prove isolation** (platform team): insert and retrieve work, and reading another project's schema gives *permission denied*.
+7. **Build from templates** (use-case team): ingest and query workflow templates, unchanged.
+8. **Register** (platform team): project, roles, schema, classification, owner and date.
 
 ### Can the platform team create the roles itself?
 
-Yes, in several ways. The schema, tables and grants are ours already: we own them. Only creating **login roles** needs extra rights.
+Partly. The schema, tables and grants are ours already: we own them. Creating **roles** needs extra rights.
+
+!!! info "What PostgreSQL 15 allows (tested on 15.20)"
+    | Action by the platform admin **without** `CREATEROLE` | PostgreSQL 15 |
+    |---|---|
+    | Create a role | ❌ *permission denied to create role* |
+    | Change another role's password | ❌ *permission denied* |
+    | Set another role's `search_path` | ❌ *permission denied* |
+    | Add or remove members of a group it holds `ADMIN OPTION` on | ✅ |
+    | Grant privileges on its own schemas, tables and functions | ✅ |
+
+    | Action by a project login on **itself** | PostgreSQL 15 |
+    |---|---|
+    | Change its own password | ✅ |
+    | Set its own `search_path` | ✅ |
+
+    This is why the template is split into a DB-team part (create roles), a platform part (memberships, schema, grants) and a part each login runs once on itself.
 
 | Option | How it works | Risk | Effort |
 |---|---|---|---|
 | A. One request per role | The DB team creates each role | None added | Slow: one request per project |
 | B. `CREATEROLE` for the platform | The DB team gives the platform admin role `CREATEROLE` | Before PostgreSQL 16 it can modify **any** non-superuser role on the instance, including the app-DB user [11]. From 16 it only manages roles it created or administers [11] | Fast |
-| C. Pre-created pool | The DB team creates a batch of login roles once (`rag_p01`…`rag_p20`) with no privileges. We assign one per project, grant it its schema, and set a new password, since a role can change its own password [18] | No extra privilege. When the pool runs out, one request for a new batch | One request per batch |
+| C. Pre-created pool | The DB team creates a batch of **group + two logins** sets once (`rag_p01`, `rag_p01_1`, `rag_p01_2` … `rag_p20`), with `ADMIN OPTION` on each group for the platform admin. We assign one set per project, grant the group its schema, and each login sets its own new password, since a role can change its own password [18] | No extra privilege. Role names are not project names, so the onboarding log maps set → project. When the pool runs out, one request for a new batch | One request per batch |
 | D. Role "vending" function | A DBA creates a `SECURITY DEFINER` function [12], owned by a `CREATEROLE` role, that only creates roles named `rag_*` with fixed attributes. We only get `EXECUTE` | Contained: we cannot touch other roles | One-time DBA work |
 
-**Recommendation:** C now (no new privilege, no request per project). Move to D, or to B on PostgreSQL 16+ with the use-case DB on its own instance, later.
+**Recommendation for PostgreSQL 15:** C now (no new privilege, no request per project), or A while there are few projects. **Do not use B on PostgreSQL 15**: `CREATEROLE` there can modify any non-superuser role on the instance. D is the long-term option. B only becomes acceptable after an upgrade to PostgreSQL 16+, with the use-case DB on its own instance.
 
 ### Offboarding, automated
 
 Offboarding can be automated except for the steps that need DB-team rights:
 
 1. **n8n:** delete the credential through the public API (`DELETE /credentials/{id}`) [15].
-2. **Role:** with option C, set a random password nobody keeps and revoke its grants, then return it to the pool. With B or D, `NOLOGIN` and later `DROP ROLE`. With A, one request.
+2. **Role:** revoke the logins' membership in the project group (`REVOKE rag_<proj> FROM rag_<proj>_1, rag_<proj>_2`). The platform admin can do this on PostgreSQL 15 thanks to `ADMIN OPTION`, and access ends at once: tested, the next connection fails with *permission denied for database*. Afterwards, the DB team drops the roles or returns the set to the pool, by a batched request.
 3. **Data:** record a `drop_after` date for the schema in the registry. A scheduled admin job drops schemas past their retention. We own the schemas, so no request is needed.
 4. **Trigger and log:** run it from the intake (project closed) as an admin-only n8n workflow or CI job, and log each step.
 
@@ -363,7 +382,7 @@ USING ( d.classification_rank <= kb.max_rank()        -- ceiling
 - **Who is calling, inside functions:** in a `SECURITY DEFINER` function, `current_user` is the function's owner [12]. The caller is therefore taken from `session_user`, the login n8n connected with. Owners and principals are the project's **group role**, so both logins of the rotation pattern see the same data.
 
 !!! example "Tested reference implementation"
-    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implements this model (option A) and lists the checks it passed on PostgreSQL 16 with pgvector 0.6. Each project loads only into its own datasets. Loads above the ceiling or into unregistered datasets are refused. Only owners grant, and grants and revokes take effect on the next query. Similarity search returns only visible rows, and a second login of the same group sees the same data.
+    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implements this model (option A) and lists the checks it passed on PostgreSQL 15.20 with pgvector 0.8.0 (and on PostgreSQL 16). Each project loads only into its own datasets. Loads above the ceiling or into unregistered datasets are refused. Only owners grant, and grants and revokes take effect on the next query. Similarity search returns only visible rows, and a second login of the same group sees the same data.
 
 ### 6.4 How metadata is managed
 
@@ -431,7 +450,7 @@ Proposal: start with A and design the registry so a principal can also be a pers
 
 ## 7. Gate 3 (RLS): implementation and day-to-day operations
 
-This section turns §5 and §6 into a working, operable system. Everything here was tested on PostgreSQL 16 with pgvector 0.6. Files in the repository:
+This section turns §5 and §6 into a working, operable system. Everything here was tested on **PostgreSQL 15.20 with pgvector 0.8.0** (the target version), and also on PostgreSQL 16 with pgvector 0.6. Files in the repository:
 
 | File | Purpose |
 |---|---|
@@ -473,8 +492,8 @@ The rules behind the diagram, from the PostgreSQL documentation [7]:
 | Role | Type | Used by | Sees |
 |---|---|---|---|
 | Platform admin (e.g. `<admin-role>`) | Login, owns `kb` | Platform team, migrations only. **Never configured in n8n** | Filtered like everyone else (FORCE), except through the two roles below |
-| `kb_auditor` | Group (NOLOGIN) | Health checks and access reviews | All rows, read only, through a policy that targets only this role |
-| `kb_maintainer` | Group (NOLOGIN) | Retention purge, offboarding, deletion requests | All rows, read and delete |
+| `kb_auditor` | Group (NOLOGIN), created by the DB team on PostgreSQL 15 | Health checks and access reviews | All rows, read only, through a policy that targets only this role |
+| `kb_maintainer` | Group (NOLOGIN), created by the DB team on PostgreSQL 15 | Retention purge, offboarding, deletion requests | All rows, read and delete |
 | `rag_<proj>` | Group (NOLOGIN) | Owner and principal in the registry | Mine + shared with me + public |
 | `rag_<proj>_1`, `rag_<proj>_2` | Login, member of `rag_<proj>` | The project's n8n credential (two logins for rotation) | Same as its group |
 | Node role (option B, §9) | Login | The custom node only | Nothing directly: can only `EXECUTE` two functions |
@@ -530,7 +549,7 @@ The rules behind the diagram, from the PostgreSQL documentation [7]:
 7. **Add the operations objects** (`dataset_registry_ops.sql`):
     - an audit trigger on `datasets` and `grants`;
     - a trigger that stamps `ingested_by` and `ingested_at` on every vector row;
-    - the `kb_auditor` and `kb_maintainer` roles with their targeted policies;
+    - the `kb_auditor` and `kb_maintainer` roles with their targeted policies. On PostgreSQL 15 the DB team creates both roles and gives the platform admin `ADMIN OPTION` on them; the policies and grants are ours;
     - the `kb.access_matrix` view, created with `security_invoker = true`. Without it, a view checks the underlying tables with the view **owner's** permissions and policies [28].
 
 8. **Run the test suite** and keep it in CI:
@@ -549,12 +568,12 @@ The rules behind the diagram, from the PostgreSQL documentation [7]:
     - audit: the loader stamp and the grant/revoke trail;
     - configuration: no bypass roles, `FORCE` is on, project roles are not auditors or maintainers.
 
-    Tested on PostgreSQL 16: 21/21 passed. With `FORCE` switched off on purpose, the suite reported the failure.
+    Tested on PostgreSQL 15.20 with pgvector 0.8.0: 21/21 passed. Also 21/21 on PostgreSQL 16. With `FORCE` switched off on purpose, the suite reported the failure.
 
 ### 7.4 Performance
 
 - **Index the join key:** an expression index on `(metadata ->> 'dataset_id')`, plus the HNSW index on `embedding`.
-- **Fewer results than `k`:** the HNSW scan picks the nearest rows first and RLS filters afterwards (§5). Use pgvector 0.8+ iterative scans, or raise `hnsw.ef_search`.
+- **Fewer results than `k`:** the HNSW scan picks the nearest rows first and RLS filters afterwards (§5). Use pgvector 0.8+ iterative scans (`SET hnsw.iterative_scan = relaxed_order`, available on PostgreSQL 15 with pgvector 0.8.0), or raise `hnsw.ef_search`.
 - **Measure as the real role:** run `EXPLAIN ANALYZE` connected as a project login, not as the admin, so the policies are included.
 - **Keep the helper functions small.** If the number of datasets grows a lot, one option to measure is computing the caller's visible `dataset_id`s once per query (a function that returns them, wrapped in a scalar subquery) and comparing with `= ANY (...)`. This was not tested here.
 
@@ -569,7 +588,7 @@ The rules behind the diagram, from the PostgreSQL documentation [7]:
 | Publish "for everyone" | Owner requests, platform approves | `UPDATE kb.datasets SET scope = 'public'` after approval (audited) | On demand |
 | Reclassify | Data owner or Security | `UPDATE kb.datasets SET classification_rank = …`; effective immediately | On demand |
 | Change the environment ceiling | Security, by change request | Replace `kb.max_rank()` | Rare |
-| Owner or project leaves | Platform team | Transfer `owner`, delete its grants, set retention | Offboarding |
+| Owner or project leaves | Platform team | Transfer `owner`, delete its grants, set retention; revoke the logins' group membership | Offboarding |
 | Retention purge | Scheduled job as `kb_maintainer` | Delete vectors by `dataset_id`, then the registry entry | Daily or weekly |
 | Data deletion request | Platform team as `kb_maintainer` | Delete by `dataset_id` or by `source` | On demand |
 | Access review | Data owners + Security | `kb.access_matrix`; grants older than 180 days re-confirmed | Quarterly |
@@ -680,7 +699,7 @@ flowchart TB
 
 ### 9.2 Approach 2: programmatic node with its own credential type (recommended core)
 
-**Build.** Scaffold with the official CLI; the "Other" template creates a **programmatic-style** node with full flexibility [20][21]. A tested starting point is in [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). It type-checks against `n8n-workflow` 2.44.2, and its SQL contract was tested on PostgreSQL 16 with pgvector 0.6.
+**Build.** Scaffold with the official CLI; the "Other" template creates a **programmatic-style** node with full flexibility [20][21]. A tested starting point is in [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). It type-checks against `n8n-workflow` 2.44.2, and its SQL contract was tested on PostgreSQL 15.20 with pgvector 0.8.0 (and on PostgreSQL 16).
 
 **Design rules**
 

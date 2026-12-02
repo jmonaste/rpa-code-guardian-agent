@@ -19,14 +19,16 @@ It covers:
 - **Building a custom node** (appendix): platform sub-workflow as a tool, a programmatic node with its own credential type, or a vector store sub-node; getting a **verified** user identity from a signed token; delivery in a restricted environment. Includes a type-checked node sketch and a tested SQL contract.
 
 > Design proposal for discussion. Generic example: hosts, names and organisation details are placeholders.
+>
+> **Target: PostgreSQL 15.** All SQL was tested on PostgreSQL 15.20 with pgvector 0.8.0, with a platform admin **without** `CREATEROLE`, and also on PostgreSQL 16 with pgvector 0.6. On PostgreSQL 15 the DB team creates roles; the platform manages memberships through `ADMIN OPTION`, and each login sets its own password and `search_path`.
 
 ## Contents
 
 | Path | What |
 |---|---|
-| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (30 pages, with references), printed from the English MkDocs page |
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (with references), printed from the English MkDocs page |
 | `diagrams/*.mmd` | The figures as Mermaid sources |
-| `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
+| `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>`, split into DB team / platform / each login (PostgreSQL 15) |
 | `sql/dataset_registry_rls.sql` | Tested dataset registry with RLS (mine / shared / public) |
 | `sql/dataset_registry_ops.sql` | Operations: audit trail, loader stamp, auditor and maintainer roles, access matrix, health checks, kill switch |
 | `sql/tests/run_rls_tests.sh` | Automated RLS test suite (21 checks) for CI and after every change |
