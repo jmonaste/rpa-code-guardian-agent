@@ -271,6 +271,9 @@ flowchart LR
 
 With approximate indexes, filtering happens after the index scan, so fewer rows than requested can come back [13]. From pgvector 0.8, iterative scans keep searching for visible rows, up to a configurable limit. Confirm which pgvector version is installed.
 
+!!! tip "How to build and run it"
+    The step-by-step implementation, the operations runbook and the automated tests are in §7.
+
 ### What RLS can and cannot do today
 
 | Separate data between… | Possible today? | How |
@@ -426,7 +429,182 @@ Proposal: start with A and design the registry so a principal can also be a pers
 5. Are its labels the same as in the S3 bucket schemas, so embeddings inherit them?
 6. Maturity, and in which environments it will be available.
 
-## 7. Next steps
+## 7. Gate 3 (RLS): implementation and day-to-day operations
+
+This section turns §5 and §6 into a working, operable system. Everything here was tested on PostgreSQL 16 with pgvector 0.6. Files in the repository:
+
+| File | Purpose |
+|---|---|
+| [`sql/dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) | Registry, helper functions, RLS policies (option A) |
+| [`sql/dataset_registry_ops.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_ops.sql) | Audit trail, loader stamp, auditor and maintainer roles, access matrix, health checks, kill switch |
+| [`sql/tests/run_rls_tests.sh`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/tests/run_rls_tests.sh) | 21 automated checks; exits non-zero if any fails |
+
+### 7.1 How PostgreSQL applies RLS
+
+```mermaid
+flowchart TB
+  Q["Query on kb.n8n_vectors"] --> S{"Superuser or BYPASSRLS?"}
+  S -- yes --> ALL["Every row: no filtering"]
+  S -- no --> O{"Table owner and no FORCE?"}
+  O -- yes --> ALL
+  O -- no --> P{"Any policy for this command<br/>and this role?"}
+  P -- no --> DENY["Default deny:<br/>no rows, writes refused"]
+  P -- yes --> U["USING: which existing rows<br/>can be read, updated, deleted"]
+  U --> W["WITH CHECK: which new rows<br/>can be written (INSERT, UPDATE)"]
+  W --> R["Result"]
+  classDef bad fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
+  classDef ok fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef deny fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class ALL bad
+  class DENY deny
+  class U,W,R ok
+```
+
+The rules behind the diagram, from the PostgreSQL documentation [7]:
+
+- **Who skips RLS:** superusers and roles with `BYPASSRLS` always bypass it. Table owners do too, unless the table has `FORCE ROW LEVEL SECURITY`.
+- **Default deny:** with RLS enabled and no policy, no rows are visible or can be modified.
+- **Several policies:** permissive policies (the default) are combined with `OR`, restrictive ones with `AND`.
+- **What RLS does not cover:** whole-table operations such as `TRUNCATE`. Integrity checks (primary keys, unique constraints, foreign keys) also bypass it.
+- **USING vs WITH CHECK:** rows that fail `USING` are skipped silently (`UPDATE 0`). New rows that fail `WITH CHECK` raise an error. If a policy has no `WITH CHECK`, its `USING` also checks the rows being written.
+
+### 7.2 Roles and who uses them
+
+| Role | Type | Used by | Sees |
+|---|---|---|---|
+| Platform admin (e.g. `<admin-role>`) | Login, owns `kb` | Platform team, migrations only. **Never configured in n8n** | Filtered like everyone else (FORCE), except through the two roles below |
+| `kb_auditor` | Group (NOLOGIN) | Health checks and access reviews | All rows, read only, through a policy that targets only this role |
+| `kb_maintainer` | Group (NOLOGIN) | Retention purge, offboarding, deletion requests | All rows, read and delete |
+| `rag_<proj>` | Group (NOLOGIN) | Owner and principal in the registry | Mine + shared with me + public |
+| `rag_<proj>_1`, `rag_<proj>_2` | Login, member of `rag_<proj>` | The project's n8n credential (two logins for rotation) | Same as its group |
+| Node role (option B, §9) | Login | The custom node only | Nothing directly: can only `EXECUTE` two functions |
+
+!!! warning "Keep the operations login out of n8n"
+    The login that is a member of `kb_auditor` and `kb_maintainer` sees and can delete every row. Use it only from the platform's operations tooling, never as an n8n credential. The test suite checks that no project role is a member of either role.
+
+### 7.3 Implementation, step by step
+
+1. **Check that no application role can bypass RLS.** This must return no rows:
+
+    ```sql
+    SELECT rolname FROM pg_roles WHERE (rolsuper OR rolbypassrls) AND rolname LIKE 'rag\_%';
+    ```
+
+2. **Create the registry** (`kb.datasets`, `kb.grants`). Owner and classification are `NOT NULL`. Nobody gets direct write access to these tables.
+
+3. **Create the helper functions** (`kb.is_me`, `kb.visible`, `kb.owns`, `kb.grant_dataset`, `kb.revoke_dataset`):
+    - `STABLE`, so PostgreSQL can evaluate them efficiently inside policies.
+    - `SECURITY DEFINER` where they must read the registry on the caller's behalf [12].
+    - `SET search_path = kb, pg_temp` pinned on each definer function, so nobody can redirect it to objects of the same name in another schema.
+    - The caller is `session_user`, because inside a definer function `current_user` is the function owner.
+
+4. **Enable and force RLS:**
+
+    ```sql
+    ALTER TABLE kb.n8n_vectors ENABLE ROW LEVEL SECURITY;
+    ALTER TABLE kb.n8n_vectors FORCE ROW LEVEL SECURITY;   -- the owner is filtered too
+    ```
+
+5. **Create one policy per command [8]:**
+
+    ```sql
+    CREATE POLICY read_scoped  ON kb.n8n_vectors FOR SELECT USING      (kb.visible((metadata ->> 'dataset_id')::uuid));
+    CREATE POLICY write_owner  ON kb.n8n_vectors FOR INSERT WITH CHECK (kb.owns((metadata ->> 'dataset_id')::uuid));
+    CREATE POLICY update_owner ON kb.n8n_vectors FOR UPDATE USING      (kb.owns((metadata ->> 'dataset_id')::uuid))
+                                                             WITH CHECK (kb.owns((metadata ->> 'dataset_id')::uuid));
+    CREATE POLICY delete_owner ON kb.n8n_vectors FOR DELETE USING      (kb.owns((metadata ->> 'dataset_id')::uuid));
+    ```
+
+    | Command | Clause | When it fails |
+    |---|---|---|
+    | SELECT | `USING` visible | The row is silently hidden |
+    | INSERT | `WITH CHECK` owns | Error: *new row violates row-level security policy* |
+    | UPDATE | `USING` owns + `WITH CHECK` owns | Not updated (`UPDATE 0`), or an error if the new values move the row out of the caller's datasets |
+    | DELETE | `USING` owns | Not deleted (`DELETE 0`) |
+
+6. **Grant privileges.** RLS works **on top of** `GRANT`; a role needs both [10]:
+    - Project group roles: `SELECT, INSERT, UPDATE, DELETE` on `kb.n8n_vectors`, `SELECT` on `kb.datasets`, `EXECUTE` on the helper functions.
+    - **Never `TRUNCATE`**, because RLS does not apply to it [7].
+    - Never direct writes on `kb.datasets` or `kb.grants`.
+
+7. **Add the operations objects** (`dataset_registry_ops.sql`):
+    - an audit trigger on `datasets` and `grants`;
+    - a trigger that stamps `ingested_by` and `ingested_at` on every vector row;
+    - the `kb_auditor` and `kb_maintainer` roles with their targeted policies;
+    - the `kb.access_matrix` view, created with `security_invoker = true`. Without it, a view checks the underlying tables with the view **owner's** permissions and policies [28].
+
+8. **Run the test suite** and keep it in CI:
+
+    ```bash
+    PGHOST=<db-host> PGPORT=<port> DB=<usecase-db> ADMIN=<admin-role> \
+    LOGIN_A=rag_a_1 GROUP_A=rag_a LOGIN_B=rag_b_1 GROUP_B=rag_b \
+    ./run_rls_tests.sh
+    ```
+
+    The 21 checks cover:
+    - loading: only into your own datasets, never above the ceiling or into unregistered ones;
+    - reading: mine, granted and public, and nothing else;
+    - sharing: only the owner grants or revokes, and the change applies on the next query;
+    - writing: no updates or deletes of other projects' rows;
+    - audit: the loader stamp and the grant/revoke trail;
+    - configuration: no bypass roles, `FORCE` is on, project roles are not auditors or maintainers.
+
+    Tested on PostgreSQL 16: 21/21 passed. With `FORCE` switched off on purpose, the suite reported the failure.
+
+### 7.4 Performance
+
+- **Index the join key:** an expression index on `(metadata ->> 'dataset_id')`, plus the HNSW index on `embedding`.
+- **Fewer results than `k`:** the HNSW scan picks the nearest rows first and RLS filters afterwards (§5). Use pgvector 0.8+ iterative scans, or raise `hnsw.ef_search`.
+- **Measure as the real role:** run `EXPLAIN ANALYZE` connected as a project login, not as the admin, so the policies are included.
+- **Keep the helper functions small.** If the number of datasets grows a lot, one option to measure is computing the caller's visible `dataset_id`s once per query (a function that returns them, wrapped in a scalar subquery) and comparing with `= ANY (...)`. This was not tested here.
+
+### 7.5 Day-to-day operations
+
+| Task | Who | How | When |
+|---|---|---|---|
+| Register a dataset | Platform team, from the intake | `INSERT` into `kb.datasets` with owner, classification, scope `private`, source and retention (audited) | Per dataset |
+| Load data | Project workflows | PGVector node with the `dataset_id` in metadata; the loader stamp is automatic | Continuous |
+| Share with another project | Data owner | `kb.grant_dataset(dataset, group)`, through an admin workflow (later, the custom node) | On demand |
+| Withdraw access | Data owner | `kb.revoke_dataset(dataset, group)`; effective on the next query | On demand |
+| Publish "for everyone" | Owner requests, platform approves | `UPDATE kb.datasets SET scope = 'public'` after approval (audited) | On demand |
+| Reclassify | Data owner or Security | `UPDATE kb.datasets SET classification_rank = …`; effective immediately | On demand |
+| Change the environment ceiling | Security, by change request | Replace `kb.max_rank()` | Rare |
+| Owner or project leaves | Platform team | Transfer `owner`, delete its grants, set retention | Offboarding |
+| Retention purge | Scheduled job as `kb_maintainer` | Delete vectors by `dataset_id`, then the registry entry | Daily or weekly |
+| Data deletion request | Platform team as `kb_maintainer` | Delete by `dataset_id` or by `source` | On demand |
+| Access review | Data owners + Security | `kb.access_matrix`; grants older than 180 days re-confirmed | Quarterly |
+| Health checks | Scheduled job as `kb_auditor` | Queries a–g in `dataset_registry_ops.sql`; alert if any returns rows | Daily |
+| Monitoring | Platform team | Alert on repeated *row-level security policy* and *permission denied* errors in the DB logs; watch slow queries | Continuous |
+| Change management | Platform team | Policies and functions as versioned SQL migrations in Git, peer-reviewed, applied by the pipeline, test suite before and after | Every change |
+| Restore | DB team + platform | Dumps include policies and functions; run the test suite after any restore | Per restore |
+| Suspected exposure | Platform + Security | Revoke the grant, set the dataset to `private`, or use the **data kill switch**: replace `kb.max_rank()` with `-1`. Everything is hidden at once, the auditor still sees it, and restoring the function brings it back | Incident |
+
+### 7.6 Common mistakes
+
+| Mistake | Effect | Prevention |
+|---|---|---|
+| Forgetting `FORCE ROW LEVEL SECURITY` | The table owner sees and changes everything | Step 4; test "FORCE RLS is on" |
+| A policy without its own `WITH CHECK` where read and write rules differ | Users write rows into datasets they should only read | Separate policies per command (step 5); load tests |
+| An application role with `BYPASSRLS` or superuser | No filtering at all | Step 1; health check f |
+| `current_user` inside a `SECURITY DEFINER` function | Evaluated as the function owner, so the filter is wrong | Use `session_user` |
+| No pinned `search_path` in definer functions | The function can be redirected to objects of the same name elsewhere | `SET search_path = kb, pg_temp` |
+| Direct write access to `kb.datasets` or `kb.grants` | A role can grant itself access | Only through owner-checking functions; test "cannot write grants directly" |
+| Granting `TRUNCATE` | Empties the table regardless of RLS [7] | Never grant it |
+| Views without `security_invoker = true` | The view uses its owner's privileges and policies [28] | Create views with `security_invoker = true` |
+| Project roles in `kb_auditor` or `kb_maintainer` | They see or delete everything | Test "project roles are not auditors/maintainers" |
+| Ignoring the HNSW post-filter | The agent gets fewer results than requested | Iterative scans, `ef_search` (§7.4) |
+
+### 7.7 Option B variant
+
+The structure is the same when the caller is the person (§6.5, §9):
+
+- `kb.caller()` reads `app.user`, which the node's functions set for the current transaction only.
+- Principals are user IDs instead of database roles.
+- The node's login role has no table privileges and can only execute `kb.search` and `kb.ingest`.
+
+See the tested contract in [`kb_node_contract_option_b.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/custom-node-sketch/sql/kb_node_contract_option_b.sql).
+
+## 8. Next steps
 
 ### Tests in a validation environment
 
@@ -444,6 +622,7 @@ Proposal: start with A and design the registry so a principal can also be a pers
 | T10 | Workflow shared from A to B with A's credential | Shows the risk in the §6 figure |
 | T11 | A project Editor edits a project-owned DB credential | Confirms whether it can be changed and that unopened hosts stay unreachable |
 | T12 | Rotation with two login roles during load | No failed executions |
+| T13 | `run_rls_tests.sh` against the validation database | 21/21 passed |
 
 To check connectivity from the namespace, see the [connectivity test procedure](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/pgvector-connectivity-test).
 
@@ -467,7 +646,7 @@ To check connectivity from the namespace, see the [connectivity test procedure](
 2. Prototype the registry + RLS (option A) in validation and run T1–T10.
 3. Decide the caller model (A or B) with Security before onboarding real users.
 
-## 8. Appendix: building a custom node for governed Postgres/pgvector access
+## 9. Appendix: building a custom node for governed Postgres/pgvector access
 
 A custom node can close the gaps described in §6: the credential that travels with a shared workflow, and the lack of per-person filtering. Building the node is the easy part. The hard part is knowing **who** runs it: the official list of built-in variables has no variable for the current or executing user [19].
 
@@ -485,7 +664,7 @@ flowchart TB
   class A3 c
 ```
 
-### 8.1 Approach 1: platform sub-workflow as a tool (no custom code)
+### 9.1 Approach 1: platform sub-workflow as a tool (no custom code)
 
 **How it works**
 
@@ -499,7 +678,7 @@ flowchart TB
 | The DB credential never sits in a user project, so it cannot travel with a shared workflow | One sub-workflow per project to create and maintain; automate it with the onboarding |
 | Guardrails, logging and limits live in one place the platform controls | The caller restriction must be tested: the documentation does not detail its options [26] |
 
-### 8.2 Approach 2: programmatic node with its own credential type (recommended core)
+### 9.2 Approach 2: programmatic node with its own credential type (recommended core)
 
 **Build.** Scaffold with the official CLI; the "Other" template creates a **programmatic-style** node with full flexibility [20][21]. A tested starting point is in [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). It type-checks against `n8n-workflow` 2.44.2, and its SQL contract was tested on PostgreSQL 16 with pgvector 0.6.
 
@@ -511,7 +690,7 @@ flowchart TB
 | **Fixed operations, no free SQL**: *Search*, *Ingest* (later *List my datasets*, *Grant*, *Revoke*) | Nothing to inject, nothing to bypass |
 | **DB role with `EXECUTE` only** on `kb.search` and `kb.ingest`; no table privileges | Even with the password, nobody can read the tables directly |
 | **Identity set per transaction**: `set_config('app.user', user, true)` inside the function | The identity disappears when the transaction ends, so it never leaks to the next execution on a pooled connection |
-| **Verified identity** from a signed token (§8.4), never a typed field | The workflow author cannot claim to be someone else |
+| **Verified identity** from a signed token (§9.4), never a typed field | The workflow author cannot claim to be someone else |
 | **TLS with certificate verification**, statement timeout, `k` capped at 20 | Safe defaults that users cannot turn off |
 | **Embeddings computed inside the node** through the OpenAI-compatible gateway | The agent sends text; the node controls model and dimension |
 
@@ -548,7 +727,7 @@ const res = await client.query(
 
 **Use as an AI agent tool.** According to community sources, a custom node becomes usable as a tool with `usableAsTool: true` in its description [23], and n8n must run with `N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true` [24]. This is not in the official documentation, so verify it on your version.
 
-### 8.3 Approach 3: vector store sub-node
+### 9.3 Approach 3: vector store sub-node
 
 The node exposes a **LangChain vector store** that plugs into the same slots as PGVector (*Retrieve as Tool*, Vector Store Retriever). Internally it extends LangChain's `VectorStore` class and overrides a few methods [22]. Those methods call `kb.search` and `kb.ingest`, following the same contract as approach 2.
 
@@ -556,11 +735,11 @@ The node exposes a **LangChain vector store** that plugs into the same slots as 
 |---|---|
 | Drop-in replacement for PGVector in existing RAG patterns | Relies on how n8n wires its AI sub-nodes, which is not public API: more fragile across n8n upgrades |
 | Users keep the familiar vector store UI | Must match the LangChain version bundled with n8n |
-| | The identity still has to reach the sub-node (§8.4), which is harder from a sub-node |
+| | The identity still has to reach the sub-node (§9.4), which is harder from a sub-node |
 
 **Recommendation:** only if approach 2 as a tool is not enough.
 
-### 8.4 Getting the person's identity
+### 9.4 Getting the person's identity
 
 | Source | Verdict |
 |---|---|
@@ -589,7 +768,7 @@ sequenceDiagram
 
 **Requirements for the token:** short lifetime (minutes); issuer and audience checked; keys from the IdP's JWKS endpoint; the token is never logged or stored in execution data. The trigger must sit behind the SSO proxy, so a request without a valid token never reaches the workflow.
 
-### 8.5 Delivery in a restricted environment
+### 9.5 Delivery in a restricted environment
 
 1. **Source and build:** a Git repository with CI that builds the package and runs its tests.
 2. **Dependencies:** `pg` and `jose` come from the internal npm mirror.
@@ -597,7 +776,7 @@ sequenceDiagram
 4. **Governance:** add the node to the node allowlist. Add a pipeline rule: governed tables are only reachable through this node, and its credential type is only granted by the platform team.
 5. **Upgrades:** rebuild against the `n8n-workflow` version of each n8n release and rerun the tests before promoting.
 
-### 8.6 Comparison and roadmap
+### 9.6 Comparison and roadmap
 
 | | Approach 1: sub-workflow | Approach 2: custom node | Approach 3: vector store sub-node |
 |---|---|---|---|
@@ -640,3 +819,4 @@ Official documentation consulted on 2026-12-01 and 2026-12-02. Sources marked *c
 25. [n8n community — Getting authentication data from the Chat Trigger](https://community.n8n.io/t/getting-authentication-data-from-chat-trigger-node/194016) *(community source)*
 26. [n8n — Workflow settings](https://docs.n8n.io/workflows/settings/)
 27. [n8n — Install private nodes](https://docs.n8n.io/connect/create-nodes/deploy-your-node/install-private-nodes)
+28. [PostgreSQL — CREATE VIEW (`security_invoker`)](https://www.postgresql.org/docs/current/sql-createview.html)
