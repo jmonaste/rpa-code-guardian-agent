@@ -55,6 +55,14 @@ extra_javascript:
 
 Material uses the `mermaid` object already loaded on the page instead of fetching it. After deploying, check in the browser's network tab that no request goes to the CDN.
 
+Material also loads its text fonts from Google Fonts by default. Without internet access, turn that off so the page uses the system fonts:
+
+```yaml
+theme:
+  name: material
+  font: false
+```
+
 ## 4. Without the Material theme
 
 On the default MkDocs theme, use the `mkdocs-mermaid2-plugin` for diagrams. Admonitions (`!!!`) need the `admonition` extension and render with basic styling.

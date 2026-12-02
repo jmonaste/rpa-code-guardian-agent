@@ -49,20 +49,55 @@ flowchart TB
 | **Embedding / pgvector** | Un embedding convierte un texto en una lista de números. pgvector los guarda y busca los más cercanos, es decir, de significado parecido | — |
 | **Índice HNSW** | Índice rápido de "vecinos más cercanos aproximados". Cada índice cubre vectores de un solo tamaño, por eso la columna se declara con tamaño fijo, p. ej. `vector(1536)` [13] | — |
 
+### Cómo organiza PostgreSQL las cosas
+
+```mermaid
+flowchart TB
+  subgraph INST["Instancia PostgreSQL: un servidor, un puerto"]
+    direction TB
+    ROLES["Roles (logins): rag_a, rag_b, admin de plataforma…<br/>se definen una vez para toda la instancia"]
+    subgraph APPDB["base app-db"]
+      APPS["esquema public<br/>tablas propias de n8n"]
+    end
+    subgraph UCDB["base usecase-db (extensión vector)"]
+      PUB["esquema public<br/>tipo vector y sus operadores; nadie crea tablas aquí"]
+      SA["esquema proj_a<br/>n8n_vectors · n8n_chat_histories · índices"]
+      SB["esquema proj_b<br/>n8n_vectors · n8n_chat_histories · índices"]
+      KBS["esquema kb<br/>datasets · grants · n8n_vectors compartida"]
+    end
+  end
+  classDef inst fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+  classDef proj fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef kb fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  class ROLES,APPS,PUB inst
+  class SA,SB proj
+  class KBS kb
+```
+
+| Nivel | Qué es | Qué implica en este diseño |
+|---|---|---|
+| **Instancia** | Un proceso servidor de PostgreSQL en un host y un puerto | **Los roles pertenecen a la instancia**, no a una base. Un rol puede conectarse a cualquier base en la que tenga `CONNECT` |
+| **Base de datos** | Una conexión abre exactamente **una** base. Una consulta no puede leer tablas de otra base sin extensiones adicionales | La base de la aplicación y la de casos de uso son bases distintas: un **muro** entre las tripas de n8n y los datos de los flujos |
+| **Esquema** | Un espacio de nombres dentro de una base [9]. El mismo nombre de tabla puede existir en varios esquemas (`proj_a.n8n_vectors`, `proj_b.n8n_vectors`) | Los esquemas separan proyectos **por permisos**, no físicamente. Dentro de una base, un rol con permisos en dos esquemas puede cruzarlos |
+| **Objetos** | Tablas, índices, vistas, secuencias y funciones viven en un esquema | Las tablas de cada proyecto viven en su propio esquema |
+| **Extensiones** | Se instalan por base. `CREATE EXTENSION vector` deja el tipo `vector` y sus operadores en un esquema, normalmente `public` | Los roles de proyecto necesitan **USAGE** (no CREATE) en ese esquema, y tenerlo en su `search_path`, o no encuentran el tipo `vector` |
+
+Los permisos se comprueban por capas [10]: `CONNECT` en la base → `USAGE` (ver objetos) y `CREATE` (crear objetos) en el esquema → `SELECT/INSERT/UPDATE/DELETE` en la tabla → RLS en las filas.
+
 ## 2. Qué pasa cuando un flujo lee datos
 
 Cada consulta atraviesa tres puertas, en orden. Si una dice que no, el flujo se para ahí o, en el caso de la RLS, simplemente no ve esos datos.
 
 ```mermaid
-flowchart LR
-  W["Flujo<br/>el nodo PGVector pregunta"] --> C["Credencial<br/>entra como rol rag_a"]
-  C --> G1{"Puerta 1: CONNECT<br/>¿puede entrar en la base?"}
-  G1 -- sí --> G2{"Puerta 2: GRANT<br/>¿puede abrir el esquema?"}
-  G2 -- sí --> G3{"Puerta 3: RLS<br/>¿qué filas?"}
-  G3 -- filas visibles --> R["Las filas vuelven al nodo<br/>y al agente de IA"]
+flowchart TB
+  W["Flujo: el nodo PGVector pregunta<br/>su credencial entra como rol rag_a"]
+  W --> G1["Puerta 1: CONNECT<br/>¿puede este rol entrar en la base?"]
+  G1 -- sí --> G2["Puerta 2: GRANT<br/>¿puede abrir este esquema y tabla?"]
+  G2 -- sí --> G3["Puerta 3: RLS<br/>¿qué filas puede ver?"]
+  G3 -- filas visibles --> R["Las filas vuelven al nodo y al agente de IA"]
   G1 -- no --> E1["login rechazado"]
   G2 -- no --> E2["permission denied"]
-  G3 -- no --> E3["fila oculta sin error"]
+  G3 -- otras filas --> E3["ocultas sin error"]
   classDef gate fill:#E1F5EE,stroke:#0F6E56,color:#085041
   classDef err fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
   classDef hide fill:#FAEEDA,stroke:#854F0B,color:#633806
@@ -78,7 +113,7 @@ Las puertas 1 y 2 separan proyectos. La puerta 3 (RLS) solo hace falta cuando va
 
 ### ¿Por qué `search_path`?
 
-El nodo PGVector de n8n permite elegir nombre de tabla, colección y columnas, pero **no el esquema** [5]. PostgreSQL resuelve los nombres de tabla sin esquema con el `search_path` del rol [9]. Cada rol de proyecto tiene `search_path = su esquema`, así que la misma plantilla de flujo con la tabla `n8n_vectors` cae en el cajón correcto de cada proyecto, sin tocarla.
+El nodo PGVector de n8n permite elegir nombre de tabla, colección y columnas, pero **no el esquema** [5]. PostgreSQL resuelve los nombres de tabla sin esquema con el `search_path` del rol [9]. Cada rol de proyecto tiene `search_path = su esquema, public`, así que la misma plantilla de flujo con la tabla `n8n_vectors` cae en el cajón correcto de cada proyecto, sin tocarla. El esquema del proyecto va primero, así que las tablas se buscan y se crean ahí. `public` va segundo solo para que se encuentre el tipo `vector` de la extensión.
 
 ## 3. Conectar n8n a la base
 
@@ -110,7 +145,41 @@ En queue mode, las ejecuciones de producción corren en los workers [6], mientra
 | SSL | *Require*; nunca "ignore SSL issues" | Protege los datos en tránsito |
 | Máximo de conexiones | Bajo (p. ej. 5) + `CONNECTION LIMIT` en el rol | workers × credenciales × pool debe quedar por debajo del límite de la base |
 
-**Quién la crea:** el administrador de la plataforma crea la credencial y la comparte con el proyecto. Los miembros la usan en sus nodos, pero no pueden abrirla ni crear sus propias credenciales de base de datos, porque nunca reciben contraseñas.
+### Quién crea la credencial y por qué
+
+El **equipo de plataforma** crea todas las credenciales de base de datos. Los usuarios nunca reciben contraseñas:
+
+- **No se usan fuera de n8n.** Quien conoce la contraseña puede conectarse con cualquier cliente, copiarla en scripts u otras credenciales y saltarse los controles de la plataforma.
+- **La rotación no depende de personas.** La plataforma cambia la contraseña y actualiza la credencial; nadie más tiene que hacer nada.
+- **Que alguien se vaya no cuesta nada.** Un miembro que se va nunca vio la contraseña, así que no hay que rotarla.
+- **Trazabilidad.** Cada sesión en la base corresponde a un rol de proyecto conocido.
+
+Hay dos formas de darle la credencial al proyecto:
+
+| | Creada **en** el proyecto (API o interfaz) | Propiedad del admin de plataforma y **compartida** con el proyecto (interfaz) |
+|---|---|---|
+| Los miembros la usan | Sí | Sí |
+| Los miembros la pueden cambiar | Los Admin y Editor del proyecto pueden modificar y borrar las credenciales del proyecto [14] | No: solo "can use" [1] |
+| ¿Se puede automatizar? | Sí: la API pública crea una credencial directamente en un proyecto (`projectId`) [15] | En parte: la API pública no tiene operación de compartir [15], así que compartir es un clic manual |
+
+El secreto queda oculto en los dos casos: la API pública nunca devuelve los datos de una credencial [15].
+
+**¿Será siempre manual?** No. Un script de alta o un flujo de n8n solo para administradores puede hacerlo: generar la contraseña → crear o asignar el rol → guardar la contraseña en el almacén → crear la credencial en el proyecto con la API pública [15]. El precio de la vía automática es que los Editor del proyecto podrían reapuntar la credencial, por ejemplo cambiándole el host. Mitigaciones: el clúster solo llega a destinos con una regla de cortafuegos explícita, y una comprobación periódica avisa cuando una credencial cambia. Para proyectos sensibles, se mantiene la vía manual de compartir.
+
+### ¿Y los flujos personales?
+
+El espacio personal de cada usuario es un proyecto personal. Recomendación:
+
+- **Sin credenciales de base de datos en espacios personales.** Los datos reales viven solo en proyectos de equipo, donde pertenecer al proyecto es el control de acceso.
+- **Para prototipar** en el espacio personal se usan datos sintéticos, o un esquema `sandbox` compartido con datos sintéticos que se vacía periódicamente.
+- **No un rol de base de datos por persona.** Serían cientos de cuentas, algo que los equipos de BBDD y de Seguridad suelen rechazar, y los datos pasarían a ser de personas en lugar de proyectos. Si alguien necesita datos reales privados, se crea un **proyecto de equipo con un solo miembro**: aplica el mismo modelo.
+
+### Rotación de credenciales
+
+Las credenciales **deben** rotar: periódicamente, según exija la política de seguridad, y de inmediato si se sospecha una exposición. Dos formas:
+
+1. **Rotación por script.** Nueva contraseña → `ALTER ROLE … PASSWORD` [18] → actualizar la credencial con la API pública (`PATCH /credentials/{id}`) [15] → guardarla en el almacén. Para evitar ejecuciones fallidas durante el cambio, cada proyecto tiene **dos logins** (`rag_a_1`, `rag_a_2`) miembros de un **rol de grupo** `rag_a` (`NOLOGIN`) que tiene todos los permisos [17]. Se rota el login que no se usa, se apunta la credencial a él y luego se desactiva el anterior.
+2. **Secretos externos** (n8n Enterprise). Los campos de la credencial referencian `{{ $secrets.<vault>.<secret> }}` [16]. Entre los almacenes admitidos está HashiCorp Vault [16], y un vault de proyecto limita sus secretos a las credenciales de ese proyecto [16]. La rotación pasa entonces a hacerse en el vault. La documentación no dice cada cuánto vuelve a leer n8n los secretos, así que hay que probarlo antes de confiar en ello.
 
 ### Qué nodo de n8n para qué
 
@@ -124,17 +193,36 @@ En queue mode, las ejecuciones de producción corren en los workers [6], mientra
 ## 4. Alta de un proyecto, paso a paso
 
 1. **Intake aprobado** (responsable del caso de uso): caso de uso, proyecto de n8n, propietario de los datos, **clasificación**, fuentes y retención.
-2. **Crear el rol** (equipo de plataforma): `rag_<proj>_<env>`. En la fase 1, por petición al equipo de BBDD, que es lo más seguro.
+2. **Crear o asignar el rol** (equipo de plataforma): `rag_<proj>_<env>`. Las opciones están más abajo.
 3. **Ejecutar el SQL de alta** (equipo de plataforma): esquema, grants, `search_path`, tablas e índices creados de antemano y un comentario en el esquema con propietario y clasificación. Plantilla: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
 4. **Crear la credencial en n8n** (equipo de plataforma): contraseña al almacén y credencial compartida **solo** con ese proyecto.
 5. **Probar el aislamiento** (equipo de plataforma): insertar y recuperar funcionan, y leer el esquema de otro proyecto da *permission denied*.
 6. **Construir con plantillas** (equipo del caso de uso): plantillas de carga y de consulta, sin cambios.
 7. **Registrar** (equipo de plataforma): proyecto, rol, esquema, clasificación, propietario y fecha.
 
-!!! warning "¿Por qué no dejar que el equipo cree los roles?"
-    Haría falta `CREATEROLE`. Antes de PostgreSQL 16, ese privilegio permite modificar **cualquier** rol que no sea superusuario en la instancia [11], incluido el usuario de la base de la aplicación de n8n si ambas bases comparten instancia. Solo es seguro en PostgreSQL 16+ o con la base de casos de uso en su propia instancia.
+### ¿Puede el equipo de plataforma crear los roles?
 
-**Baja:** dejar de compartir y borrar la credencial → bloquear el rol → conservar el esquema durante la retención → borrar esquema y rol.
+Sí, de varias formas. El esquema, las tablas y los permisos ya son nuestros. Solo crear **logins** necesita permisos adicionales.
+
+| Opción | Cómo funciona | Riesgo | Esfuerzo |
+|---|---|---|---|
+| A. Una petición por rol | El equipo de BBDD crea cada rol | Ninguno añadido | Lento: una petición por proyecto |
+| B. `CREATEROLE` para la plataforma | El equipo de BBDD da `CREATEROLE` al rol de admin de la plataforma | Antes de PostgreSQL 16 puede modificar **cualquier** rol que no sea superusuario en la instancia, incluido el de la base de la aplicación [11]. Desde la 16 solo gestiona los roles que creó o administra [11] | Rápido |
+| C. Bolsa de roles creados de antemano | El equipo de BBDD crea una vez un lote de logins (`rag_p01`…`rag_p20`) sin privilegios. Asignamos uno a cada proyecto, le damos su esquema y le ponemos contraseña nueva, porque un rol puede cambiar su propia contraseña [18] | Sin privilegios añadidos. Cuando se acaba la bolsa, una petición para otro lote | Una petición por lote |
+| D. Función "dispensadora" de roles | Un DBA crea una función `SECURITY DEFINER` [12], propiedad de un rol con `CREATEROLE`, que solo crea roles `rag_*` con atributos fijos. Nosotros solo tenemos `EXECUTE` | Acotado: no podemos tocar otros roles | Trabajo puntual del DBA |
+
+**Recomendación:** C ahora, sin privilegios nuevos ni peticiones por proyecto. Más adelante, D, o B en PostgreSQL 16+ con la base de casos de uso en su propia instancia.
+
+### Baja automatizada
+
+La baja se puede automatizar salvo los pasos que necesitan permisos del equipo de BBDD:
+
+1. **n8n:** borrar la credencial con la API pública (`DELETE /credentials/{id}`) [15].
+2. **Rol:** con la opción C, poner una contraseña aleatoria que nadie guarda y retirar sus permisos; el rol vuelve a la bolsa. Con B o D, `NOLOGIN` y después `DROP ROLE`. Con A, una petición.
+3. **Datos:** registrar una fecha `drop_after` del esquema en el registro. Un trabajo periódico de administración borra los esquemas que superan su retención. Los esquemas son nuestros, así que no hace falta petición.
+4. **Disparo y registro:** se lanza desde el intake (proyecto cerrado) como flujo de n8n solo para administradores o como trabajo de CI, y se registra cada paso.
+
+Cuando se va una **persona**, su acceso a n8n termina con el SSO. Los datasets de los que es propietaria (opción B de §6.5) hay que transferirlos al proyecto o al propietario de los datos.
 
 ### Qué hay dentro del cajón de cada proyecto
 
@@ -189,7 +277,7 @@ Con índices aproximados, el filtrado ocurre después de recorrer el índice, as
 |---|---|---|
 | Proyectos | ✅ | Esquemas y grants, sin RLS |
 | Proyectos que leen una misma tabla compartida | ✅ | RLS sobre el rol (`current_user`) |
-| Personas que ejecutan el mismo flujo | ❌ | n8n no pasa la persona a una credencial de base de datos. Existen los "end-user credentials" de n8n, pero solo para credenciales OAuth y en preview [4]. Ver §6.4 |
+| Personas que ejecutan el mismo flujo | ❌ | n8n no pasa la persona a una credencial de base de datos. Existen los "end-user credentials" de n8n, pero solo para credenciales OAuth y en preview [4]. Ver §6.5 |
 
 ## 6. Ámbitos de datos: separar el flujo de los datos
 
@@ -207,7 +295,7 @@ flowchart TB
   classDef mine fill:#E1F5EE,stroke:#0F6E56,color:#085041
   classDef shared fill:#EEEDFE,stroke:#534AB7,color:#3C3489
   classDef pub fill:#FAEEDA,stroke:#854F0B,color:#633806
-  classDef total fill:#1F3864,stroke:#1F3864,color:#FFFFFF
+  classDef total fill:#DCE3F0,stroke:#1F3864,stroke-width:2px,color:#1F3864
   class MINE mine
   class SHARED shared
   class PUBLIC pub
@@ -239,6 +327,14 @@ El mismo flujo da resultados distintos según quién lo ejecute. Eso es lo que s
 !!! danger "Por qué el riesgo es real"
     La documentación de n8n dice que compartir un flujo permite a sus editores usar **todas** las credenciales que contiene, incluso las que no se han compartido con ellos. No pueden editar esos nodos, pero sí ejecutar el flujo [2]. Dentro de un proyecto de equipo es distinto: los miembros no pueden ejecutar un flujo con la credencial personal de un compañero que no se ha compartido con ellos [3]. Hay que comprobar el comportamiento en la versión de n8n que uséis (prueba T10).
 
+### Cómo cerrar el hueco
+
+1. **Credenciales de base de datos solo en proyectos de equipo.** Los miembros nunca tienen contraseñas de base de datos, así que no pueden crear credenciales personales.
+2. **No compartir fuera de su proyecto flujos que usen una credencial de base de datos.** Se comparte una **plantilla** (exportada sin credenciales) o se promociona por **Git/CI/CD**. A producción solo llegan flujos por el pipeline, con una regla: toda credencial de base de datos que use un flujo tiene que ser de su propio proyecto.
+3. **Detectar lo que se escape.** Un trabajo periódico de administración lista con la API pública los flujos y las credenciales que usan sus nodos, y avisa si un flujo usa una credencial de otro proyecto o si una credencial cambia sin esperarlo.
+4. **Solución de raíz: identificar a la persona.** Con la opción B (§6.5), que la credencial viaje ya no decide qué se ve. Los end-user credentials de n8n también lo resolverían si admitieran bases de datos; hoy solo son para OAuth [4].
+5. **Comprobarlo en vuestra versión** con las pruebas T10 y T11.
+
 ### Modelo objetivo: un registro de datasets
 
 Dos tablas pequeñas de la plataforma describen los datos, y una sola política RLS las aplica:
@@ -261,8 +357,37 @@ USING ( d.classification_rank <= kb.max_rank()        -- techo de clasificación
 - **Solo escribe el propietario:** una segunda política (`FOR INSERT/UPDATE/DELETE`) acepta filas solo de datasets de quien llama. La carga se rechaza si el dataset no está registrado o su clasificación supera el techo.
 - **El registro se protege a sí mismo:** los roles no pueden escribir directamente en `datasets` ni en `grants`. Llaman a funciones (`SECURITY DEFINER` [12]) que comprueban que quien llama es el propietario. Si no, un rol podría darse acceso a sí mismo. Publicar algo "para todos" pasa por un paso de aprobación.
 - **Retirar un permiso es inmediato:** al borrar un grant, las filas dejan de verse en la siguiente consulta.
+- **Quién llama, dentro de las funciones:** en una función `SECURITY DEFINER`, `current_user` es el propietario de la función [12]. Por eso quien llama se toma de `session_user`, el login con el que conectó n8n. Propietarios y principales son el **rol de grupo** del proyecto, así que los dos logins del patrón de rotación ven los mismos datos.
 
-### 6.4 La pregunta clave: ¿quién es `kb.caller()`?
+!!! example "Implementación de referencia probada"
+    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implementa este modelo (opción A) y recoge las comprobaciones que superó en PostgreSQL 16 con pgvector 0.6. Cada proyecto carga solo en sus datasets. Se rechazan las cargas por encima del techo y en datasets no registrados. Solo el propietario concede, y conceder o retirar se nota en la siguiente consulta. La búsqueda por similitud solo devuelve filas visibles, y un segundo login del mismo grupo ve lo mismo.
+
+### 6.4 Cómo se gestionan los metadatos
+
+**El registro es la fuente de verdad.** Propietario, clasificación, ámbito y retención viven **una sola vez** en `datasets`. Cada fila de vectores solo lleva su `dataset_id` y campos descriptivos. La RLS consulta el registro, así que reclasificar un dataset es **una sola actualización**, efectiva en la siguiente consulta.
+
+Ejemplo de `metadata` de una fila:
+
+```json
+{
+  "dataset_id": "6f1c…",
+  "source": "s3://<bucket>/<prefix>/manual.pdf",
+  "source_id": "manual.pdf#page=12",
+  "ingested_by_workflow": "<workflow-id>"
+}
+```
+
+| Pregunta | Respuesta |
+|---|---|
+| ¿Quién los pone? | El flujo de carga, en los metadatos del Default Data Loader. Pasa el `dataset_id` de un dataset registrado |
+| ¿De dónde sale la clasificación? | De las etiquetas del origen, por ejemplo las de los objetos que se leen al cargar. Nunca se escribe a mano. Si el origen no la tiene, se rechaza el registro o se pide con un formulario |
+| ¿Qué obliga la base de datos? | `WITH CHECK`: el dataset existe, quien llama es su propietario y la clasificación está dentro del techo. Un trigger anota la hora de carga y el rol que cargó (`current_user`), así que las filas no pueden mentir sobre quién las cargó |
+| Cambió el origen | Se vuelve a cargar el dataset: borrar por `dataset_id` y cargar de nuevo |
+| Reclasificación | Una actualización en `datasets`, registrada en una tabla de auditoría |
+| Petición de borrado | Borrar por `dataset_id` (vectores y entrada del registro) |
+| Rendimiento | Índice de expresión sobre `(metadata ->> 'dataset_id')` para la consulta de la RLS |
+
+### 6.5 La pregunta clave: ¿quién es `kb.caller()`?
 
 ```mermaid
 flowchart TB
@@ -317,6 +442,8 @@ Propuesta: empezar por A y diseñar el registro para que un principal pueda ser 
 | T8 | Ejecuciones en paralelo en dos workers | Dentro del límite de conexiones |
 | T9 | Registro + RLS: datasets privados, concedidos y públicos | Míos + concedidos + públicos, nada más |
 | T10 | Flujo compartido de A a B con la credencial de A | Muestra el riesgo de la figura de §6 |
+| T11 | Un Editor del proyecto edita una credencial de base de datos del proyecto | Confirma si se puede cambiar y que los hosts no abiertos siguen inaccesibles |
+| T12 | Rotación con dos logins bajo carga | Ninguna ejecución fallida |
 
 Para comprobar la conectividad desde el namespace, ver el [procedimiento de prueba de conectividad](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/pgvector-connectivity-test).
 
@@ -331,6 +458,8 @@ Para comprobar la conectividad desde el namespace, ver el [procedimiento de prue
 | Q5 | Modelo de embeddings y tamaño de vector que ofrece el gateway LLM | Equipo de la plataforma LLM |
 | Q6 | ¿Se puede restaurar un solo esquema? | Equipo de BBDD |
 | Q7 | ¿Quien llama es el proyecto (A) o la persona (B)? ¿Quién aprueba los datasets "para todos"? | Product owner, Seguridad |
+| Q8 | ¿Bolsa de roles creados de antemano (opción C) o función dispensadora (opción D)? | Equipo de BBDD |
+| Q9 | ¿Hay un vault disponible para los secretos externos de n8n? ¿Qué periodo de rotación exige la política? | Seguridad, equipo de plataforma |
 
 ### Siguientes pasos sugeridos
 
@@ -340,7 +469,7 @@ Para comprobar la conectividad desde el namespace, ver el [procedimiento de prue
 
 ## Referencias
 
-Documentación oficial consultada el 2026-12-01. El comportamiento de n8n puede variar entre versiones: compruébalo en la que uséis.
+Documentación oficial consultada el 2026-12-01 y el 2026-12-02. El comportamiento de n8n puede variar entre versiones: compruébalo en la que uséis.
 
 1. [n8n — Share credentials securely](https://docs.n8n.io/administer/manage-credentials/share-credentials-securely)
 2. [n8n — Share workflows with others](https://docs.n8n.io/build/manage-workflows/share-with-others)
@@ -355,3 +484,8 @@ Documentación oficial consultada el 2026-12-01. El comportamiento de n8n puede 
 11. [PostgreSQL 16 — Release notes (restricción de CREATEROLE)](https://www.postgresql.org/docs/16/release-16.html)
 12. [PostgreSQL — CREATE FUNCTION (SECURITY DEFINER)](https://www.postgresql.org/docs/current/sql-createfunction.html)
 13. [pgvector — README](https://github.com/pgvector/pgvector)
+14. [n8n — Role types (RBAC)](https://docs.n8n.io/user-management/rbac/role-types/)
+15. [n8n — Public API: credentials](https://docs.n8n.io/connect/n8n-api/credential)
+16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
+17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
+18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)

@@ -7,7 +7,7 @@
 -- ===== 0. One-off, per database =====
 -- (DBA) CREATE EXTENSION IF NOT EXISTS vector;
 REVOKE ALL ON DATABASE <usecase-db> FROM PUBLIC;
-REVOKE ALL ON SCHEMA public FROM PUBLIC;
+REVOKE CREATE ON SCHEMA public FROM PUBLIC;   -- keep USAGE: the vector type lives in public
 
 -- ===== 1. Role (skip if the DB team created it by ticket) =====
 CREATE ROLE rag_<proj>_<env> LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE
@@ -18,7 +18,7 @@ GRANT CONNECT ON DATABASE <usecase-db> TO rag_<proj>_<env>;
 -- ===== 2. Schema =====
 CREATE SCHEMA <proj> AUTHORIZATION <admin-role>;
 GRANT USAGE, CREATE ON SCHEMA <proj> TO rag_<proj>_<env>;   -- drop CREATE if test T3 allows it
-ALTER ROLE rag_<proj>_<env> IN DATABASE <usecase-db> SET search_path = <proj>;
+ALTER ROLE rag_<proj>_<env> IN DATABASE <usecase-db> SET search_path = <proj>, public;  -- own schema first; public only for the vector type
 COMMENT ON SCHEMA <proj> IS
   'owner=<data-owner>; classification=<classification>; n8n_project=<n8n-project>; intake=<intake-ref>';
 
@@ -45,7 +45,8 @@ ALTER DEFAULT PRIVILEGES FOR ROLE <admin-role> IN SCHEMA <proj>
   GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO rag_<proj>_<env>;
 
 -- ===== 4. Checks (connect as rag_<proj>_<env>) =====
--- SHOW search_path;                         -- expect <proj>
+-- SHOW search_path;                         -- expect <proj>, public
+-- SELECT '[1,2,3]'::vector;                  -- expect [1,2,3] (vector type found)
 -- SELECT count(*) FROM n8n_vectors;          -- expect 0, no error
 -- SELECT count(*) FROM <other-proj>.n8n_vectors;  -- expect: permission denied
 

@@ -1,13 +1,13 @@
 %% Figure 2. Every query passes three gates
-flowchart LR
-  W["Workflow<br/>PGVector node asks a question"] --> C["Credential<br/>logs in as role rag_a"]
-  C --> G1{"Gate 1: CONNECT<br/>enter this DB?"}
-  G1 -- yes --> G2{"Gate 2: GRANT<br/>open this schema?"}
-  G2 -- yes --> G3{"Gate 3: RLS<br/>which rows?"}
-  G3 -- visible rows --> R["Rows go back to the node<br/>and the AI agent"]
+flowchart TB
+  W["Workflow: PGVector node asks a question<br/>its credential logs in as role rag_a"]
+  W --> G1["Gate 1: CONNECT<br/>may this role enter the DB?"]
+  G1 -- yes --> G2["Gate 2: GRANT<br/>may it open this schema and table?"]
+  G2 -- yes --> G3["Gate 3: RLS<br/>which rows may it see?"]
+  G3 -- visible rows --> R["Rows go back to the node and the AI agent"]
   G1 -- no --> E1["login rejected"]
   G2 -- no --> E2["permission denied"]
-  G3 -- no --> E3["row silently hidden"]
+  G3 -- other rows --> E3["silently hidden"]
   classDef gate fill:#E1F5EE,stroke:#0F6E56,color:#085041
   classDef err fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
   classDef hide fill:#FAEEDA,stroke:#854F0B,color:#633806

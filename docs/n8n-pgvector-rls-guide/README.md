@@ -11,6 +11,10 @@ It covers:
 - **Row-level security**: when you need it, and why an approximate vector index can return fewer results than requested.
 - **Data scopes** (*mine*, *shared by me*, *for everyone*) and why the **workflow must be separated from the data**.
 - **Who is the caller?** Project identity versus person identity, and what each option needs.
+- **How PostgreSQL organises things**: instance, databases, schemas, objects and extensions, and why project roles need `USAGE` on the schema holding the `vector` type.
+- **Credential lifecycle**: why the platform team creates credentials, automating it through the n8n public API, personal workflows, rotation (two logins per group role, or external secrets) and automated offboarding.
+- **Creating roles without a DBA for every project**: request per role, `CREATEROLE`, a pre-created role pool, or a role "vending" function.
+- **Metadata management** with a dataset registry as the single source of truth, and a **tested** SQL implementation of the three scopes with RLS.
 
 > Design proposal for discussion. Generic example: hosts, names and organisation details are placeholders.
 
@@ -18,9 +22,10 @@ It covers:
 
 | Path | What |
 |---|---|
-| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (9 pages, with references) |
-| `diagrams/*.mmd` | The seven figures as Mermaid sources |
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (17 pages, with references), printed from the English MkDocs page |
+| `diagrams/*.mmd` | The figures as Mermaid sources |
 | `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
+| `sql/dataset_registry_rls.sql` | Tested dataset registry with RLS (mine / shared / public) |
 | `mkdocs/` | The guide as one Markdown page (English and Spanish) with inline Mermaid, ready for MkDocs Material |
 
 ## Diagrams
@@ -34,6 +39,7 @@ It covers:
 | `05_data_scopes.mmd` | Mine, shared by me, for everyone |
 | `06_workflow_vs_data.mmd` | Sharing a workflow with vs. without its credential |
 | `07_caller_options.mmd` | Project as caller vs. person as caller |
+| `08_postgresql_structure.mmd` | Instance, databases, schemas and objects |
 
 Render them on GitHub by pasting into a `mermaid` code block, or locally with `npx @mermaid-js/mermaid-cli -i file.mmd -o file.svg`.
 
@@ -54,5 +60,10 @@ Official documentation the guide relies on (numbers match the `[n]` markers in t
 11. [PostgreSQL 16 release notes — CREATEROLE restrictions](https://www.postgresql.org/docs/16/release-16.html)
 12. [PostgreSQL — CREATE FUNCTION (SECURITY DEFINER)](https://www.postgresql.org/docs/current/sql-createfunction.html)
 13. [pgvector README](https://github.com/pgvector/pgvector)
+14. [n8n — Role types (RBAC)](https://docs.n8n.io/user-management/rbac/role-types/)
+15. [n8n — Public API: credentials](https://docs.n8n.io/connect/n8n-api/credential)
+16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
+17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
+18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)
 
 n8n behaviour can differ between versions; verify on the version you run.
