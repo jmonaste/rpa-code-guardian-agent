@@ -1,0 +1,21 @@
+%% Figure. How PostgreSQL organises things: instance, databases, schemas, objects
+flowchart TB
+  subgraph INST["PostgreSQL instance: one server, one port"]
+    direction TB
+    ROLES["Roles (logins): rag_a, rag_b, platform admin…<br/>defined once for the whole instance"]
+    subgraph APPDB["database app-db"]
+      APPS["schema public<br/>n8n's own tables"]
+    end
+    subgraph UCDB["database usecase-db (extension vector)"]
+      PUB["schema public<br/>vector type and operators; nobody creates tables here"]
+      SA["schema proj_a<br/>n8n_vectors · n8n_chat_histories · indexes"]
+      SB["schema proj_b<br/>n8n_vectors · n8n_chat_histories · indexes"]
+      KBS["schema kb<br/>datasets · grants · shared n8n_vectors"]
+    end
+  end
+  classDef inst fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+  classDef proj fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef kb fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  class ROLES,APPS,PUB inst
+  class SA,SB proj
+  class KBS kb

@@ -49,20 +49,55 @@ flowchart TB
 | **Embedding / pgvector** | An embedding turns a text into a list of numbers. pgvector stores them and finds the closest ones, i.e. similar meaning | — |
 | **HNSW index** | A fast "approximate nearest neighbours" index. An index only covers vectors of one size, so the column is declared with a fixed size, e.g. `vector(1536)` [13] | — |
 
+### How PostgreSQL organises things
+
+```mermaid
+flowchart TB
+  subgraph INST["PostgreSQL instance: one server, one port"]
+    direction TB
+    ROLES["Roles (logins): rag_a, rag_b, platform admin…<br/>defined once for the whole instance"]
+    subgraph APPDB["database app-db"]
+      APPS["schema public<br/>n8n's own tables"]
+    end
+    subgraph UCDB["database usecase-db (extension vector)"]
+      PUB["schema public<br/>vector type and operators; nobody creates tables here"]
+      SA["schema proj_a<br/>n8n_vectors · n8n_chat_histories · indexes"]
+      SB["schema proj_b<br/>n8n_vectors · n8n_chat_histories · indexes"]
+      KBS["schema kb<br/>datasets · grants · shared n8n_vectors"]
+    end
+  end
+  classDef inst fill:#F1EFE8,stroke:#5F5E5A,color:#444441
+  classDef proj fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef kb fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  class ROLES,APPS,PUB inst
+  class SA,SB proj
+  class KBS kb
+```
+
+| Level | What it is | What it means for this design |
+|---|---|---|
+| **Instance** | One PostgreSQL server process on one host and port | **Roles belong to the instance**, not to a database. A role can connect to any database where it has `CONNECT` |
+| **Database** | A connection opens exactly **one** database. A query cannot read tables from another database without extra extensions | The app DB and the use-case DB are separate databases: a **hard wall** between n8n's internals and the workflows' data |
+| **Schema** | A namespace inside a database [9]. The same table name can exist in several schemas (`proj_a.n8n_vectors`, `proj_b.n8n_vectors`) | Schemas separate projects **by permissions**, not physically. Within one database, a role with rights on two schemas can join them |
+| **Objects** | Tables, indexes, views, sequences and functions live in a schema | Each project's tables live in its own schema |
+| **Extensions** | Installed per database. `CREATE EXTENSION vector` puts the `vector` type and its operators in a schema, usually `public` | Project roles need **USAGE** (not CREATE) on that schema, and that schema in their `search_path`, or the `vector` type is not found |
+
+Privileges are checked in layers [10]: `CONNECT` on the database → `USAGE` (see objects) and `CREATE` (make objects) on the schema → `SELECT/INSERT/UPDATE/DELETE` on the table → RLS on the rows.
+
 ## 2. What happens when a workflow reads data
 
 Each query passes three gates, in order. If a gate says no, the workflow stops there or, in the case of RLS, simply does not see that data.
 
 ```mermaid
-flowchart LR
-  W["Workflow<br/>PGVector node asks a question"] --> C["Credential<br/>logs in as role rag_a"]
-  C --> G1{"Gate 1: CONNECT<br/>enter this DB?"}
-  G1 -- yes --> G2{"Gate 2: GRANT<br/>open this schema?"}
-  G2 -- yes --> G3{"Gate 3: RLS<br/>which rows?"}
-  G3 -- visible rows --> R["Rows go back to the node<br/>and the AI agent"]
+flowchart TB
+  W["Workflow: PGVector node asks a question<br/>its credential logs in as role rag_a"]
+  W --> G1["Gate 1: CONNECT<br/>may this role enter the DB?"]
+  G1 -- yes --> G2["Gate 2: GRANT<br/>may it open this schema and table?"]
+  G2 -- yes --> G3["Gate 3: RLS<br/>which rows may it see?"]
+  G3 -- visible rows --> R["Rows go back to the node and the AI agent"]
   G1 -- no --> E1["login rejected"]
   G2 -- no --> E2["permission denied"]
-  G3 -- no --> E3["row silently hidden"]
+  G3 -- other rows --> E3["silently hidden"]
   classDef gate fill:#E1F5EE,stroke:#0F6E56,color:#085041
   classDef err fill:#FCEBEB,stroke:#A32D2D,color:#791F1F
   classDef hide fill:#FAEEDA,stroke:#854F0B,color:#633806
@@ -78,7 +113,7 @@ Gates 1 and 2 separate projects. Gate 3 (RLS) is only needed when several roles 
 
 ### Why `search_path`?
 
-The n8n PGVector node lets you choose a table name, collection and column names, but **not a schema** [5]. PostgreSQL resolves unqualified table names through the role's `search_path` [9]. Each project role gets `search_path = its schema`, so the same workflow template with table `n8n_vectors` lands in the right drawer for every project, unchanged.
+The n8n PGVector node lets you choose a table name, collection and column names, but **not a schema** [5]. PostgreSQL resolves unqualified table names through the role's `search_path` [9]. Each project role gets `search_path = its schema, public`, so the same workflow template with table `n8n_vectors` lands in the right drawer for every project, unchanged. The project schema comes first, so tables are found and created there. `public` comes second only so that the `vector` type from the extension is found.
 
 ## 3. Connecting n8n to the database
 
@@ -110,7 +145,41 @@ In queue mode, production executions run in the workers [6]; editor actions such
 | SSL | *Require*; never "ignore SSL issues" | Protects data in transit |
 | Max connections | Low (e.g. 5) + role `CONNECTION LIMIT` | workers × credentials × pool must stay under the DB limit |
 
-**Who creates it:** the platform admin creates the credential and shares it with the project. Members use it in their nodes but cannot open it or create their own DB credentials, because they never receive DB passwords.
+### Who creates the credential, and why
+
+The **platform team** creates every DB credential. Users never receive DB passwords:
+
+- **No use outside n8n.** A user who knows the password can connect with any client, copy it into scripts or other credentials, and bypass the platform's controls.
+- **Rotation does not depend on people.** The platform changes the password and updates the credential; nobody else has to do anything.
+- **People leaving cost nothing.** A member who leaves never saw the password, so no rotation is needed.
+- **Traceability.** Every DB session maps to a known project role.
+
+There are two ways to give the credential to the project:
+
+| | Created **in** the project (API or UI) | Owned by the platform admin and **shared** with the project (UI) |
+|---|---|---|
+| Members can use it | Yes | Yes |
+| Members can change it | Project Admins and Editors can update and delete project credentials [14] | No: "can use" only [1] |
+| Can it be automated? | Yes: the public API creates a credential directly in a project (`projectId`) [15] | Partly: the public API has no "share" operation [15], so sharing is a manual click |
+
+The secret itself stays hidden in both cases: the public API never returns credential data [15].
+
+**Is it manual forever?** No. An onboarding script or an admin-only n8n workflow can do it: generate a password → create or assign the role → store the password in the vault → create the credential in the project through the public API [15]. The trade-off of the automated route is that project Editors could repoint the credential (for example, change its host). Mitigations: the cluster only reaches destinations with an explicit firewall rule, and a scheduled check alerts when a credential changes. For sensitive projects, keep the manual "share" route.
+
+### What about personal workflows?
+
+Each user's personal space is a personal project. Recommendation:
+
+- **No DB credentials in personal spaces.** Real data lives only in team projects, where membership is the access control.
+- **Prototyping** in a personal space uses synthetic data, or a shared `sandbox` schema with synthetic data that is wiped regularly.
+- **Not one DB role per person.** That would mean hundreds of DB accounts, which DB and security teams usually reject, and data would belong to people instead of projects. If someone needs private real data, create a **team project with one member**; the same model applies.
+
+### Rotating credentials
+
+Credentials **should** rotate: periodically, as the security policy requires, and immediately if exposure is suspected. Two ways:
+
+1. **Scripted rotation.** New password → `ALTER ROLE … PASSWORD` [18] → update the credential through the public API (`PATCH /credentials/{id}`) [15] → store it in the vault. To avoid failed executions during the switch, give each project **two login roles** (`rag_a_1`, `rag_a_2`) that are members of a **group role** `rag_a` (`NOLOGIN`) holding all the grants [17]. Rotate the idle login, point the credential at it, then disable the old one.
+2. **External secrets** (n8n Enterprise). Credential fields reference `{{ $secrets.<vault>.<secret> }}` [16]. Supported stores include HashiCorp Vault [16], and a project vault limits its secrets to that project's credentials [16]. Rotation then happens in the vault. The documentation does not state how often n8n re-reads secrets, so test it before relying on it.
 
 ### Which n8n node for what
 
@@ -124,17 +193,36 @@ In queue mode, production executions run in the workers [6]; editor actions such
 ## 4. Onboarding a project, step by step
 
 1. **Approved intake** (use-case owner): use case, n8n project, data owner, **classification**, sources and retention.
-2. **Create the role** (platform team): `rag_<proj>_<env>`. In phase 1, by request to the DB team, which is the safest option.
+2. **Create or assign the role** (platform team): `rag_<proj>_<env>`. See below for the options.
 3. **Run the onboarding SQL** (platform team): schema, grants, `search_path`, pre-created tables and indexes, and a schema comment with owner and classification. Template: [`rag_onboarding_template.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/rag_onboarding_template.sql).
 4. **Create the n8n credential** (platform team): password into the vault; credential shared **only** with that project.
 5. **Prove isolation** (platform team): insert and retrieve work, and reading another project's schema gives *permission denied*.
 6. **Build from templates** (use-case team): ingest and query workflow templates, unchanged.
 7. **Register** (platform team): project, role, schema, classification, owner and date.
 
-!!! warning "Why not let the team create roles itself?"
-    That needs `CREATEROLE`. Before PostgreSQL 16, that privilege can modify **any** non-superuser role on the instance [11], including the n8n app-DB user if both databases share the instance. It is only safe on PostgreSQL 16+ or with the use-case DB on its own instance.
+### Can the platform team create the roles itself?
 
-**Offboarding:** unshare and delete the credential → block the role → keep the schema for the retention period → drop schema and role.
+Yes, in several ways. The schema, tables and grants are ours already: we own them. Only creating **login roles** needs extra rights.
+
+| Option | How it works | Risk | Effort |
+|---|---|---|---|
+| A. One request per role | The DB team creates each role | None added | Slow: one request per project |
+| B. `CREATEROLE` for the platform | The DB team gives the platform admin role `CREATEROLE` | Before PostgreSQL 16 it can modify **any** non-superuser role on the instance, including the app-DB user [11]. From 16 it only manages roles it created or administers [11] | Fast |
+| C. Pre-created pool | The DB team creates a batch of login roles once (`rag_p01`…`rag_p20`) with no privileges. We assign one per project, grant it its schema, and set a new password, since a role can change its own password [18] | No extra privilege. When the pool runs out, one request for a new batch | One request per batch |
+| D. Role "vending" function | A DBA creates a `SECURITY DEFINER` function [12], owned by a `CREATEROLE` role, that only creates roles named `rag_*` with fixed attributes. We only get `EXECUTE` | Contained: we cannot touch other roles | One-time DBA work |
+
+**Recommendation:** C now (no new privilege, no request per project). Move to D, or to B on PostgreSQL 16+ with the use-case DB on its own instance, later.
+
+### Offboarding, automated
+
+Offboarding can be automated except for the steps that need DB-team rights:
+
+1. **n8n:** delete the credential through the public API (`DELETE /credentials/{id}`) [15].
+2. **Role:** with option C, set a random password nobody keeps and revoke its grants, then return it to the pool. With B or D, `NOLOGIN` and later `DROP ROLE`. With A, one request.
+3. **Data:** record a `drop_after` date for the schema in the registry. A scheduled admin job drops schemas past their retention. We own the schemas, so no request is needed.
+4. **Trigger and log:** run it from the intake (project closed) as an admin-only n8n workflow or CI job, and log each step.
+
+When a **person** leaves, n8n access ends through SSO. Datasets they own (option B in §6.5) must be transferred to the project or the data owner.
 
 ### What is inside each project's drawer
 
@@ -189,7 +277,7 @@ With approximate indexes, filtering happens after the index scan, so fewer rows 
 |---|---|---|
 | Projects | ✅ | Schemas and grants, no RLS |
 | Projects reading one shared table | ✅ | RLS on the role (`current_user`) |
-| Individual people running the same workflow | ❌ | n8n does not pass the person to a DB credential. n8n "end-user credentials" exist, but only for OAuth types and as a preview [4]. See §6.4 |
+| Individual people running the same workflow | ❌ | n8n does not pass the person to a DB credential. n8n "end-user credentials" exist, but only for OAuth types and as a preview [4]. See §6.5 |
 
 ## 6. Data scopes: separating the workflow from the data
 
@@ -207,7 +295,7 @@ flowchart TB
   classDef mine fill:#E1F5EE,stroke:#0F6E56,color:#085041
   classDef shared fill:#EEEDFE,stroke:#534AB7,color:#3C3489
   classDef pub fill:#FAEEDA,stroke:#854F0B,color:#633806
-  classDef total fill:#1F3864,stroke:#1F3864,color:#FFFFFF
+  classDef total fill:#DCE3F0,stroke:#1F3864,stroke-width:2px,color:#1F3864
   class MINE mine
   class SHARED shared
   class PUBLIC pub
@@ -239,6 +327,14 @@ The same workflow gives different results depending on who runs it. That is what
 !!! danger "Why the risk is real"
     The n8n documentation states that sharing a workflow lets its editors use **all** credentials in it, including credentials not shared with them. They cannot edit those nodes, but they can run the workflow [2]. Team projects behave differently: members cannot run a workflow with a teammate's personal credential that was not shared with them [3]. Check the behaviour on your n8n version (test T10).
 
+### How to close the gap
+
+1. **DB credentials only in team projects.** Members never hold DB passwords, so they cannot create personal DB credentials.
+2. **Do not share workflows that use a DB credential outside their project.** Share a **template** (exported without credentials) or promote it through **Git/CI/CD**. Production workflows only arrive through the pipeline, with a rule: every DB credential a workflow uses must belong to the workflow's own project.
+3. **Detect what slips through.** A scheduled admin job uses the public API to list workflows and the credentials their nodes use, and alerts when a workflow uses a credential from another project or a credential changes unexpectedly.
+4. **Root fix: identify the person.** With option B (§6.5), a travelling credential no longer decides what is visible. n8n end-user credentials would also solve it if they supported databases; today they are OAuth-only [4].
+5. **Verify on your version** with tests T10 and T11.
+
 ### Target model: a dataset registry
 
 Two small platform tables describe the data, and a single RLS policy applies them:
@@ -261,8 +357,37 @@ USING ( d.classification_rank <= kb.max_rank()        -- ceiling
 - **Only the owner writes:** a second policy (`FOR INSERT/UPDATE/DELETE`) accepts rows only for datasets the caller owns. Loading is refused if the dataset is not registered or its classification is above the ceiling.
 - **The registry protects itself:** roles cannot write `datasets` or `grants` directly. They call functions (`SECURITY DEFINER` [12]) that check the caller is the owner. Otherwise a role could grant itself access. Publishing "for everyone" goes through an approval step.
 - **Revoking works immediately:** deleting a grant hides the rows on the next query.
+- **Who is calling, inside functions:** in a `SECURITY DEFINER` function, `current_user` is the function's owner [12]. The caller is therefore taken from `session_user`, the login n8n connected with. Owners and principals are the project's **group role**, so both logins of the rotation pattern see the same data.
 
-### 6.4 The key question: who is `kb.caller()`?
+!!! example "Tested reference implementation"
+    [`dataset_registry_rls.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/dataset_registry_rls.sql) implements this model (option A) and lists the checks it passed on PostgreSQL 16 with pgvector 0.6. Each project loads only into its own datasets. Loads above the ceiling or into unregistered datasets are refused. Only owners grant, and grants and revokes take effect on the next query. Similarity search returns only visible rows, and a second login of the same group sees the same data.
+
+### 6.4 How metadata is managed
+
+**The registry is the source of truth.** Owner, classification, scope and retention live **once** in `datasets`. Each vector row only carries its `dataset_id` plus descriptive fields. RLS joins to the registry, so reclassifying a dataset is **one update**, effective on the next query.
+
+Example of a row's `metadata`:
+
+```json
+{
+  "dataset_id": "6f1c…",
+  "source": "s3://<bucket>/<prefix>/manual.pdf",
+  "source_id": "manual.pdf#page=12",
+  "ingested_by_workflow": "<workflow-id>"
+}
+```
+
+| Question | Answer |
+|---|---|
+| Who sets it? | The ingest workflow, in the Default Data Loader metadata. It passes the `dataset_id` of a registered dataset |
+| Where does the classification come from? | From the source's labels, e.g. object tags read when loading. Never typed by hand. If the source has none, registration is refused or asked for in a form |
+| What does the database enforce? | `WITH CHECK`: the dataset exists, the caller owns it and its classification is within the ceiling. A trigger stamps the load time and the loading role (`current_user`), so rows cannot lie about who loaded them |
+| The source changed | Re-ingest the dataset: delete by `dataset_id` and load again |
+| Reclassification | One update in `datasets`, recorded in an audit table |
+| Deletion request | Delete by `dataset_id` (vectors and registry entry) |
+| Performance | Expression index on `(metadata ->> 'dataset_id')` for the RLS join |
+
+### 6.5 The key question: who is `kb.caller()`?
 
 ```mermaid
 flowchart TB
@@ -317,6 +442,8 @@ Proposal: start with A and design the registry so a principal can also be a pers
 | T8 | Parallel runs on two workers | Within the connection limit |
 | T9 | Registry + RLS: private, granted and public datasets | Mine + granted + public, nothing else |
 | T10 | Workflow shared from A to B with A's credential | Shows the risk in the §6 figure |
+| T11 | A project Editor edits a project-owned DB credential | Confirms whether it can be changed and that unopened hosts stay unreachable |
+| T12 | Rotation with two login roles during load | No failed executions |
 
 To check connectivity from the namespace, see the [connectivity test procedure](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/pgvector-connectivity-test).
 
@@ -331,6 +458,8 @@ To check connectivity from the namespace, see the [connectivity test procedure](
 | Q5 | Embedding model and vector size offered by the LLM gateway | LLM platform team |
 | Q6 | Can one schema be restored on its own? | DB team |
 | Q7 | Caller = project (A) or person (B)? Who approves "for everyone" datasets? | Product owner, Security |
+| Q8 | Pre-created role pool (option C) or a vending function (option D)? | DB team |
+| Q9 | Is a vault available for n8n external secrets, and what rotation period does the policy require? | Security, platform team |
 
 ### Suggested next steps
 
@@ -340,7 +469,7 @@ To check connectivity from the namespace, see the [connectivity test procedure](
 
 ## References
 
-Official documentation consulted on 2026-12-01. n8n behaviour can differ between versions: verify on the version you run.
+Official documentation consulted on 2026-12-01 and 2026-12-02. n8n behaviour can differ between versions: verify on the version you run.
 
 1. [n8n — Share credentials securely](https://docs.n8n.io/administer/manage-credentials/share-credentials-securely)
 2. [n8n — Share workflows with others](https://docs.n8n.io/build/manage-workflows/share-with-others)
@@ -355,3 +484,8 @@ Official documentation consulted on 2026-12-01. n8n behaviour can differ between
 11. [PostgreSQL 16 — Release notes (CREATEROLE restrictions)](https://www.postgresql.org/docs/16/release-16.html)
 12. [PostgreSQL — CREATE FUNCTION (SECURITY DEFINER)](https://www.postgresql.org/docs/current/sql-createfunction.html)
 13. [pgvector — README](https://github.com/pgvector/pgvector)
+14. [n8n — Role types (RBAC)](https://docs.n8n.io/user-management/rbac/role-types/)
+15. [n8n — Public API: credentials](https://docs.n8n.io/connect/n8n-api/credential)
+16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
+17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
+18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)
