@@ -21,6 +21,7 @@ It covers:
 | `n8n-pgvector-rls-guide.pdf` | Illustrated guide (9 pages, with references) |
 | `diagrams/*.mmd` | The seven figures as Mermaid sources |
 | `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
+| `mkdocs/` | The guide as one Markdown page (Spanish) with inline Mermaid, ready for MkDocs Material |
 
 ## Diagrams
 
