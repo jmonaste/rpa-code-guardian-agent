@@ -467,9 +467,151 @@ To check connectivity from the namespace, see the [connectivity test procedure](
 2. Prototype the registry + RLS (option A) in validation and run T1–T10.
 3. Decide the caller model (A or B) with Security before onboarding real users.
 
+## 8. Appendix: building a custom node for governed Postgres/pgvector access
+
+A custom node can close the gaps described in §6: the credential that travels with a shared workflow, and the lack of per-person filtering. Building the node is the easy part. The hard part is knowing **who** runs it: the official list of built-in variables has no variable for the current or executing user [19].
+
+```mermaid
+flowchart TB
+  Q{"What do you need?"}
+  Q -- "keep credentials out of user projects,<br/>project-level access (option A)" --> A1["Approach 1<br/>platform sub-workflow as a tool<br/>no custom code"]
+  Q -- "per-person access (option B),<br/>usable from any workflow or agent" --> A2["Approach 2<br/>programmatic node<br/>with its own credential type"]
+  A2 -- "only if it must plug into<br/>vector store slots of AI nodes" --> A3["Approach 3<br/>vector store sub-node"]
+  classDef a fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef b fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  classDef c fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class A1 a
+  class A2 b
+  class A3 c
+```
+
+### 8.1 Approach 1: platform sub-workflow as a tool (no custom code)
+
+**How it works**
+
+1. The platform team builds a "knowledge search" workflow in a **platform project**. It holds the DB credential and the embeddings credential, and runs fixed queries.
+2. Users call it from their agents with *Call n8n Workflow Tool*, or from workflows with *Execute Workflow*, passing only the question.
+3. The sub-workflow's settings choose which other workflows may call it [26]. One governed sub-workflow per project, callable only by that project's workflows, keeps option A's isolation.
+
+| Pros | Cons |
+|---|---|
+| No code, no image rebuild; can be prototyped in days | Access is per project (option A); the sub-workflow cannot verify which person called it |
+| The DB credential never sits in a user project, so it cannot travel with a shared workflow | One sub-workflow per project to create and maintain; automate it with the onboarding |
+| Guardrails, logging and limits live in one place the platform controls | The caller restriction must be tested: the documentation does not detail its options [26] |
+
+### 8.2 Approach 2: programmatic node with its own credential type (recommended core)
+
+**Build.** Scaffold with the official CLI; the "Other" template creates a **programmatic-style** node with full flexibility [20][21]. A tested starting point is in [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). It type-checks against `n8n-workflow` 2.44.2, and its SQL contract was tested on PostgreSQL 16 with pgvector 0.6.
+
+**Design rules**
+
+| Rule | Why |
+|---|---|
+| **Own credential type** (e.g. `governedPostgresApi`) | Nodes ask for credentials by type. The standard Postgres and PGVector nodes cannot use it, so the governed tables are only reachable through this node |
+| **Fixed operations, no free SQL**: *Search*, *Ingest* (later *List my datasets*, *Grant*, *Revoke*) | Nothing to inject, nothing to bypass |
+| **DB role with `EXECUTE` only** on `kb.search` and `kb.ingest`; no table privileges | Even with the password, nobody can read the tables directly |
+| **Identity set per transaction**: `set_config('app.user', user, true)` inside the function | The identity disappears when the transaction ends, so it never leaks to the next execution on a pooled connection |
+| **Verified identity** from a signed token (§8.4), never a typed field | The workflow author cannot claim to be someone else |
+| **TLS with certificate verification**, statement timeout, `k` capped at 20 | Safe defaults that users cannot turn off |
+| **Embeddings computed inside the node** through the OpenAI-compatible gateway | The agent sends text; the node controls model and dimension |
+
+**Database contract (tested):**
+
+```sql
+CREATE FUNCTION kb.search(p_user text, p_embedding vector, p_k int)
+  RETURNS TABLE (text text, metadata jsonb, distance float8)
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = kb, public, pg_temp AS $$
+BEGIN
+  PERFORM set_config('app.user', p_user, true);   -- this transaction only
+  RETURN QUERY
+    SELECT v.text, v.metadata, (v.embedding <=> p_embedding)::float8
+    FROM kb.n8n_vectors v                         -- RLS filters by app.user
+    ORDER BY v.embedding <=> p_embedding
+    LIMIT least(p_k, 20);
+END $$;
+GRANT EXECUTE ON FUNCTION kb.search(text, vector, int) TO <node-login-role>;  -- and nothing else
+```
+
+Results of the test: each user sees their own rows plus public ones. An empty identity returns nothing. Loading into someone else's dataset is refused. The node's role gets *permission denied* on the table, and `app.user` is unset after the call.
+
+**Node core (excerpt from the sketch):**
+
+```typescript
+const { payload } = await jwtVerify(token, jwks, { issuer, audience });  // signature, issuer, audience, expiry
+const user = String(payload.sub ?? '');
+const embedding = await embed(text);                                      // gateway call inside the node
+const res = await client.query(
+  'SELECT text, metadata, distance FROM kb.search($1, $2::vector, $3)',   // fixed, parameterised
+  [user, embedding, k],
+);
+```
+
+**Use as an AI agent tool.** According to community sources, a custom node becomes usable as a tool with `usableAsTool: true` in its description [23], and n8n must run with `N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true` [24]. This is not in the official documentation, so verify it on your version.
+
+### 8.3 Approach 3: vector store sub-node
+
+The node exposes a **LangChain vector store** that plugs into the same slots as PGVector (*Retrieve as Tool*, Vector Store Retriever). Internally it extends LangChain's `VectorStore` class and overrides a few methods [22]. Those methods call `kb.search` and `kb.ingest`, following the same contract as approach 2.
+
+| Pros | Cons |
+|---|---|
+| Drop-in replacement for PGVector in existing RAG patterns | Relies on how n8n wires its AI sub-nodes, which is not public API: more fragile across n8n upgrades |
+| Users keep the familiar vector store UI | Must match the LangChain version bundled with n8n |
+| | The identity still has to reach the sub-node (§8.4), which is harder from a sub-node |
+
+**Recommendation:** only if approach 2 as a tool is not enough.
+
+### 8.4 Getting the person's identity
+
+| Source | Verdict |
+|---|---|
+| n8n internals (undocumented user fields in the execution context) | Avoid: not documented [19], can break on any upgrade |
+| A field typed or mapped by the workflow author (e.g. an email) | Insecure: anyone can type someone else's name |
+| The n8n Chat Trigger with "n8n User Auth" | Authenticates the user, but community requests indicate the user's data is not passed on to the workflow [25] |
+| **Signed token from the identity provider, verified in the node** | **Recommended**: cannot be forged by the workflow author |
+| Scheduled or webhook runs without a person | A declared service identity with its own registry entries |
+
+```mermaid
+sequenceDiagram
+  participant U as User
+  participant P as SSO proxy / IdP
+  participant T as n8n trigger (form, webhook)
+  participant N as Governed Knowledge node
+  participant D as PostgreSQL (kb)
+  U->>P: opens the form / calls the endpoint
+  P->>P: signs in the user
+  P->>T: request + signed ID token
+  T->>N: token mapped into the node
+  N->>N: verify signature, issuer, audience, expiry
+  N->>D: kb.search(user, embedding, k)
+  D->>D: set app.user for this transaction, RLS filters
+  D-->>N: only the rows this user may see
+```
+
+**Requirements for the token:** short lifetime (minutes); issuer and audience checked; keys from the IdP's JWKS endpoint; the token is never logged or stored in execution data. The trigger must sit behind the SSO proxy, so a request without a valid token never reaches the workflow.
+
+### 8.5 Delivery in a restricted environment
+
+1. **Source and build:** a Git repository with CI that builds the package and runs its tests.
+2. **Dependencies:** `pg` and `jose` come from the internal npm mirror.
+3. **Image:** extend the n8n image with the compiled node and load it with `N8N_CUSTOM_EXTENSIONS`, from a folder outside `/home/node/.n8n` so the data volume does not hide it [27]. The sketch includes a `Dockerfile.example`.
+4. **Governance:** add the node to the node allowlist. Add a pipeline rule: governed tables are only reachable through this node, and its credential type is only granted by the platform team.
+5. **Upgrades:** rebuild against the `n8n-workflow` version of each n8n release and rerun the tests before promoting.
+
+### 8.6 Comparison and roadmap
+
+| | Approach 1: sub-workflow | Approach 2: custom node | Approach 3: vector store sub-node |
+|---|---|---|---|
+| Who is the caller | Project (option A) | Person (option B) or project | Person or project |
+| Custom code | None | Small TypeScript package | TypeScript + LangChain |
+| Credential in user projects | No | No (own type, granted by platform) | No |
+| Fragility on n8n upgrades | Low | Medium | High |
+| Time to first version | Days | 2–4 weeks | Longer |
+
+**Roadmap:** approach 1 now, to validate option A with real users. Then approach 2 with verified tokens, once Security agrees on the identity source. Approach 3 only if needed. Align with the team already building a custom Postgres node before starting approach 2.
+
 ## References
 
-Official documentation consulted on 2026-12-01 and 2026-12-02. n8n behaviour can differ between versions: verify on the version you run.
+Official documentation consulted on 2026-12-01 and 2026-12-02. Sources marked *community source* are not official n8n documentation. n8n behaviour can differ between versions: verify on the version you run.
 
 1. [n8n — Share credentials securely](https://docs.n8n.io/administer/manage-credentials/share-credentials-securely)
 2. [n8n — Share workflows with others](https://docs.n8n.io/build/manage-workflows/share-with-others)
@@ -489,3 +631,12 @@ Official documentation consulted on 2026-12-01 and 2026-12-02. n8n behaviour can
 16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
 17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
 18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)
+19. [n8n — Built-in metadata variables](https://docs.n8n.io/build/code-in-n8n/use-built-in-shortcuts/n8n-metadata/)
+20. [n8n — Using the n8n-node tool](https://docs.n8n.io/connect/create-nodes/build-your-node/using-the-n8n-node-tool)
+21. [n8n — Tutorial: build a programmatic-style node](https://docs.n8n.io/connect/create-nodes/build-your-node/tutorial-build-a-programmatic-style-node)
+22. [LangChain JS — Custom vector stores](https://js.langchain.com/docs/modules/data_connection/vectorstores/custom)
+23. [n8n community — Custom AI tool (`usableAsTool`)](https://community.n8n.io/t/custom-ai-tool/81925) *(community source)*
+24. [n8n-nodes-mcp — README (`N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE`)](https://github.com/nerding-io/n8n-nodes-mcp) *(community source)*
+25. [n8n community — Getting authentication data from the Chat Trigger](https://community.n8n.io/t/getting-authentication-data-from-chat-trigger-node/194016) *(community source)*
+26. [n8n — Workflow settings](https://docs.n8n.io/workflows/settings/)
+27. [n8n — Install private nodes](https://docs.n8n.io/connect/create-nodes/deploy-your-node/install-private-nodes)

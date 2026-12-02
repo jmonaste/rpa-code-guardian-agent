@@ -467,9 +467,151 @@ Para comprobar la conectividad desde el namespace, ver el [procedimiento de prue
 2. Prototipar registro + RLS (opción A) en validación y ejecutar T1–T10.
 3. Decidir con Seguridad el modelo de quien llama (A o B) antes de dar de alta usuarios reales.
 
+## 8. Anexo: construir un nodo propio para acceder de forma gobernada a Postgres/pgvector
+
+Un nodo propio puede cerrar los huecos de §6: la credencial que viaja con un flujo compartido y la falta de filtrado por persona. Construir el nodo es lo fácil. Lo difícil es saber **quién** lo ejecuta: la lista oficial de variables integradas no tiene ninguna para el usuario actual o el que ejecuta el flujo [19].
+
+```mermaid
+flowchart TB
+  Q{"¿Qué necesitas?"}
+  Q -- "credenciales fuera de los proyectos de usuario,<br/>acceso por proyecto (opción A)" --> A1["Enfoque 1<br/>subflujo de plataforma como herramienta<br/>sin código propio"]
+  Q -- "acceso por persona (opción B),<br/>usable desde cualquier flujo o agente" --> A2["Enfoque 2<br/>nodo programático<br/>con tipo de credencial propio"]
+  A2 -- "solo si tiene que encajar en los huecos<br/>de vector store de los nodos de IA" --> A3["Enfoque 3<br/>sub-nodo de vector store"]
+  classDef a fill:#E1F5EE,stroke:#0F6E56,color:#085041
+  classDef b fill:#EEEDFE,stroke:#534AB7,color:#3C3489
+  classDef c fill:#FAEEDA,stroke:#854F0B,color:#633806
+  class A1 a
+  class A2 b
+  class A3 c
+```
+
+### 8.1 Enfoque 1: subflujo de plataforma como herramienta (sin código propio)
+
+**Cómo funciona**
+
+1. El equipo de plataforma monta un flujo de "búsqueda de conocimiento" en un **proyecto de plataforma**. Ese flujo tiene la credencial de base de datos y la de embeddings, y ejecuta consultas fijas.
+2. Los usuarios lo llaman desde sus agentes con *Call n8n Workflow Tool*, o desde flujos con *Execute Workflow*, pasando solo la pregunta.
+3. La configuración del subflujo permite elegir qué otros flujos pueden llamarlo [26]. Con un subflujo gobernado por proyecto, que solo puedan llamar los flujos de ese proyecto, se mantiene el aislamiento de la opción A.
+
+| Ventajas | Inconvenientes |
+|---|---|
+| Sin código ni reconstruir la imagen; se prototipa en días | El acceso es por proyecto (opción A); el subflujo no puede verificar qué persona lo llamó |
+| La credencial de base de datos nunca está en un proyecto de usuario, así que no puede viajar con un flujo compartido | Un subflujo por proyecto que crear y mantener; se automatiza con el alta |
+| Guardrails, registro y límites viven en un único sitio que controla la plataforma | Hay que probar la restricción de quién llama: la documentación no detalla sus opciones [26] |
+
+### 8.2 Enfoque 2: nodo programático con tipo de credencial propio (núcleo recomendado)
+
+**Construcción.** Se genera con la CLI oficial; la plantilla "Other" crea un nodo de **estilo programático** con total flexibilidad [20][21]. Hay un punto de partida probado en [`custom-node-sketch/`](https://github.com/jmonaste/rpa-code-guardian-agent/tree/main/docs/n8n-pgvector-rls-guide/custom-node-sketch). Compila contra `n8n-workflow` 2.44.2, y su contrato SQL se ha probado en PostgreSQL 16 con pgvector 0.6.
+
+**Reglas de diseño**
+
+| Regla | Por qué |
+|---|---|
+| **Tipo de credencial propio** (p. ej. `governedPostgresApi`) | Los nodos piden credenciales por tipo. Los nodos Postgres y PGVector estándar no pueden usarla, así que a las tablas gobernadas solo se llega por este nodo |
+| **Operaciones fijas, sin SQL libre**: *Buscar*, *Cargar* (más adelante *Listar mis datasets*, *Conceder*, *Retirar*) | Nada que inyectar ni que saltarse |
+| **Rol de base de datos solo con `EXECUTE`** sobre `kb.search` y `kb.ingest`, sin permisos sobre tablas | Ni con la contraseña se pueden leer las tablas directamente |
+| **Identidad fijada por transacción**: `set_config('app.user', user, true)` dentro de la función | La identidad desaparece al terminar la transacción, así que no pasa a la siguiente ejecución en una conexión reutilizada |
+| **Identidad verificada** con un token firmado (§8.4), nunca un campo escrito a mano | El autor del flujo no puede hacerse pasar por otra persona |
+| **TLS con verificación del certificado**, timeout de consulta y `k` limitado a 20 | Valores seguros que los usuarios no pueden desactivar |
+| **Embeddings calculados dentro del nodo** a través del gateway compatible con OpenAI | El agente manda texto; el nodo controla el modelo y la dimensión |
+
+**Contrato con la base de datos (probado):**
+
+```sql
+CREATE FUNCTION kb.search(p_user text, p_embedding vector, p_k int)
+  RETURNS TABLE (text text, metadata jsonb, distance float8)
+  LANGUAGE plpgsql SECURITY DEFINER SET search_path = kb, public, pg_temp AS $$
+BEGIN
+  PERFORM set_config('app.user', p_user, true);   -- solo esta transacción
+  RETURN QUERY
+    SELECT v.text, v.metadata, (v.embedding <=> p_embedding)::float8
+    FROM kb.n8n_vectors v                         -- la RLS filtra por app.user
+    ORDER BY v.embedding <=> p_embedding
+    LIMIT least(p_k, 20);
+END $$;
+GRANT EXECUTE ON FUNCTION kb.search(text, vector, int) TO <node-login-role>;  -- y nada más
+```
+
+Resultado de la prueba: cada usuario ve sus filas y las públicas. Sin identidad, no devuelve nada. Cargar en el dataset de otro se rechaza. El rol del nodo recibe *permission denied* sobre la tabla, y `app.user` queda vacío después de la llamada.
+
+**Núcleo del nodo (extracto del esqueleto):**
+
+```typescript
+const { payload } = await jwtVerify(token, jwks, { issuer, audience });  // firma, emisor, destinatario, caducidad
+const user = String(payload.sub ?? '');
+const embedding = await embed(text);                                      // llamada al gateway dentro del nodo
+const res = await client.query(
+  'SELECT text, metadata, distance FROM kb.search($1, $2::vector, $3)',   // fija y parametrizada
+  [user, embedding, k],
+);
+```
+
+**Uso como herramienta de un agente de IA.** Según fuentes de la comunidad, un nodo propio se puede usar como herramienta con `usableAsTool: true` en su descripción [23], y n8n tiene que arrancar con `N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true` [24]. No está en la documentación oficial, así que hay que comprobarlo en vuestra versión.
+
+### 8.3 Enfoque 3: sub-nodo de vector store
+
+El nodo expone un **vector store de LangChain** que encaja en los mismos huecos que PGVector (*Retrieve as Tool*, Vector Store Retriever). Por dentro extiende la clase `VectorStore` de LangChain y sobrescribe unos pocos métodos [22]. Esos métodos llaman a `kb.search` y `kb.ingest`, con el mismo contrato que el enfoque 2.
+
+| Ventajas | Inconvenientes |
+|---|---|
+| Sustituye a PGVector en los patrones de RAG existentes | Depende de cómo conecta n8n sus sub-nodos de IA, que no es API pública: más frágil al actualizar n8n |
+| Los usuarios mantienen la interfaz de vector store que ya conocen | Tiene que coincidir con la versión de LangChain que trae n8n |
+| | La identidad tiene que llegar igualmente al sub-nodo (§8.4), lo que es más difícil desde un sub-nodo |
+
+**Recomendación:** solo si el enfoque 2 como herramienta no basta.
+
+### 8.4 Cómo obtener la identidad de la persona
+
+| Origen | Valoración |
+|---|---|
+| Las tripas de n8n (campos de usuario no documentados en el contexto de ejecución) | Evitar: no está documentado [19] y puede romperse en cualquier actualización |
+| Un campo que escribe o mapea el autor del flujo (p. ej. un email) | Inseguro: cualquiera puede poner el nombre de otro |
+| El Chat Trigger de n8n con "n8n User Auth" | Autentica al usuario, pero las peticiones de la comunidad indican que los datos del usuario no llegan al flujo [25] |
+| **Token firmado por el proveedor de identidad, verificado en el nodo** | **Recomendado**: el autor del flujo no puede falsificarlo |
+| Ejecuciones programadas o por webhook sin persona | Una identidad de servicio declarada, con sus propias entradas en el registro |
+
+```mermaid
+sequenceDiagram
+  participant U as Usuario
+  participant P as Proxy SSO / IdP
+  participant T as Disparador de n8n (formulario, webhook)
+  participant N as Nodo Governed Knowledge
+  participant D as PostgreSQL (kb)
+  U->>P: abre el formulario / llama al endpoint
+  P->>P: autentica al usuario
+  P->>T: petición + token de identidad firmado
+  T->>N: token mapeado al nodo
+  N->>N: verifica firma, emisor, destinatario y caducidad
+  N->>D: kb.search(usuario, embedding, k)
+  D->>D: fija app.user en esta transacción, la RLS filtra
+  D-->>N: solo las filas que este usuario puede ver
+```
+
+**Requisitos del token:** vida corta (minutos); se comprueban emisor y destinatario; las claves vienen del endpoint JWKS del IdP; el token nunca se registra ni se guarda en los datos de ejecución. El disparador tiene que estar detrás del proxy SSO, para que una petición sin token válido nunca llegue al flujo.
+
+### 8.5 Entrega en un entorno restringido
+
+1. **Código y build:** un repositorio Git con CI que construye el paquete y ejecuta sus pruebas.
+2. **Dependencias:** `pg` y `jose` salen del mirror interno de npm.
+3. **Imagen:** se extiende la imagen de n8n con el nodo compilado y se carga con `N8N_CUSTOM_EXTENSIONS`, desde una carpeta fuera de `/home/node/.n8n` para que el volumen de datos no la oculte [27]. El esqueleto incluye un `Dockerfile.example`.
+4. **Gobierno:** se añade el nodo a la lista de nodos permitidos. En el pipeline, una regla: a las tablas gobernadas solo se llega por este nodo, y su tipo de credencial solo lo concede el equipo de plataforma.
+5. **Actualizaciones:** se vuelve a compilar contra la versión de `n8n-workflow` de cada versión de n8n y se repiten las pruebas antes de promocionar.
+
+### 8.6 Comparación y hoja de ruta
+
+| | Enfoque 1: subflujo | Enfoque 2: nodo propio | Enfoque 3: sub-nodo de vector store |
+|---|---|---|---|
+| Quién llama | Proyecto (opción A) | Persona (opción B) o proyecto | Persona o proyecto |
+| Código propio | Ninguno | Paquete pequeño en TypeScript | TypeScript + LangChain |
+| Credencial en proyectos de usuario | No | No (tipo propio, lo concede la plataforma) | No |
+| Fragilidad al actualizar n8n | Baja | Media | Alta |
+| Tiempo hasta la primera versión | Días | 2–4 semanas | Más |
+
+**Hoja de ruta:** el enfoque 1 ya, para validar la opción A con usuarios reales. Después el enfoque 2 con tokens verificados, cuando Seguridad acepte el origen de la identidad. El enfoque 3 solo si hace falta. Antes de empezar el enfoque 2, alinearse con el equipo que ya está construyendo un nodo Postgres propio.
+
 ## Referencias
 
-Documentación oficial consultada el 2026-12-01 y el 2026-12-02. El comportamiento de n8n puede variar entre versiones: compruébalo en la que uséis.
+Documentación oficial consultada el 2026-12-01 y el 2026-12-02. Las fuentes marcadas como *fuente de la comunidad* no son documentación oficial de n8n. El comportamiento de n8n puede variar entre versiones: compruébalo en la que uséis.
 
 1. [n8n — Share credentials securely](https://docs.n8n.io/administer/manage-credentials/share-credentials-securely)
 2. [n8n — Share workflows with others](https://docs.n8n.io/build/manage-workflows/share-with-others)
@@ -489,3 +631,12 @@ Documentación oficial consultada el 2026-12-01 y el 2026-12-02. El comportamien
 16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
 17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
 18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)
+19. [n8n — Built-in metadata variables](https://docs.n8n.io/build/code-in-n8n/use-built-in-shortcuts/n8n-metadata/)
+20. [n8n — Using the n8n-node tool](https://docs.n8n.io/connect/create-nodes/build-your-node/using-the-n8n-node-tool)
+21. [n8n — Tutorial: build a programmatic-style node](https://docs.n8n.io/connect/create-nodes/build-your-node/tutorial-build-a-programmatic-style-node)
+22. [LangChain JS — Custom vector stores](https://js.langchain.com/docs/modules/data_connection/vectorstores/custom)
+23. [Comunidad n8n — Custom AI tool (`usableAsTool`)](https://community.n8n.io/t/custom-ai-tool/81925) *(fuente de la comunidad)*
+24. [n8n-nodes-mcp — README (`N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE`)](https://github.com/nerding-io/n8n-nodes-mcp) *(fuente de la comunidad)*
+25. [Comunidad n8n — Getting authentication data from the Chat Trigger](https://community.n8n.io/t/getting-authentication-data-from-chat-trigger-node/194016) *(fuente de la comunidad)*
+26. [n8n — Workflow settings](https://docs.n8n.io/workflows/settings/)
+27. [n8n — Install private nodes](https://docs.n8n.io/connect/create-nodes/deploy-your-node/install-private-nodes)
