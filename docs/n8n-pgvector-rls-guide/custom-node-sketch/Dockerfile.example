@@ -1,0 +1,14 @@
+# Bake the compiled node into your n8n image (no internet needed at runtime).
+# Pattern from the official "Install private nodes" guide: load from a folder outside /home/node/.n8n
+# so the data volume does not hide it. Use your hardened n8n image as the base.
+FROM <registry>/<n8n-image>:<version>
+
+ENV N8N_CUSTOM_EXTENSIONS=/opt/n8n-custom
+ENV NODE_PATH=/usr/local/lib/node_modules/n8n/node_modules
+# Only needed if the node is used as an AI agent tool (community-documented, verify on your version)
+ENV N8N_COMMUNITY_PACKAGES_ALLOW_TOOL_USAGE=true
+
+# dist/ = output of "npm run build", with runtime dependencies (pg, jose) installed
+# from your internal npm mirror
+COPY --chown=node:node dist/ /opt/n8n-custom/
+USER node

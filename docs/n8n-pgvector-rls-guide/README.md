@@ -15,6 +15,7 @@ It covers:
 - **Credential lifecycle**: why the platform team creates credentials, automating it through the n8n public API, personal workflows, rotation (two logins per group role, or external secrets) and automated offboarding.
 - **Creating roles without a DBA for every project**: request per role, `CREATEROLE`, a pre-created role pool, or a role "vending" function.
 - **Metadata management** with a dataset registry as the single source of truth, and a **tested** SQL implementation of the three scopes with RLS.
+- **Building a custom node** (appendix): platform sub-workflow as a tool, a programmatic node with its own credential type, or a vector store sub-node; getting a **verified** user identity from a signed token; delivery in a restricted environment. Includes a type-checked node sketch and a tested SQL contract.
 
 > Design proposal for discussion. Generic example: hosts, names and organisation details are placeholders.
 
@@ -22,10 +23,11 @@ It covers:
 
 | Path | What |
 |---|---|
-| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (17 pages, with references), printed from the English MkDocs page |
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (22 pages, with references), printed from the English MkDocs page |
 | `diagrams/*.mmd` | The figures as Mermaid sources |
 | `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
 | `sql/dataset_registry_rls.sql` | Tested dataset registry with RLS (mine / shared / public) |
+| `custom-node-sketch/` | Custom n8n node sketch (TypeScript + SQL contract + Dockerfile) for approach 2 of the appendix |
 | `mkdocs/` | The guide as one Markdown page (English and Spanish) with inline Mermaid, ready for MkDocs Material |
 
 ## Diagrams
@@ -65,5 +67,14 @@ Official documentation the guide relies on (numbers match the `[n]` markers in t
 16. [n8n — External secrets](https://docs.n8n.io/external-secrets/)
 17. [PostgreSQL — Role membership](https://www.postgresql.org/docs/current/role-membership.html)
 18. [PostgreSQL — ALTER ROLE](https://www.postgresql.org/docs/current/sql-alterrole.html)
+19. [n8n — Built-in metadata variables](https://docs.n8n.io/build/code-in-n8n/use-built-in-shortcuts/n8n-metadata/)
+20. [n8n — Using the n8n-node tool](https://docs.n8n.io/connect/create-nodes/build-your-node/using-the-n8n-node-tool)
+21. [n8n — Tutorial: build a programmatic-style node](https://docs.n8n.io/connect/create-nodes/build-your-node/tutorial-build-a-programmatic-style-node)
+22. [LangChain JS — Custom vector stores](https://js.langchain.com/docs/modules/data_connection/vectorstores/custom)
+23. [n8n community — Custom AI tool (`usableAsTool`)](https://community.n8n.io/t/custom-ai-tool/81925) *(community source)*
+24. [n8n-nodes-mcp — README](https://github.com/nerding-io/n8n-nodes-mcp) *(community source)*
+25. [n8n community — Getting authentication data from the Chat Trigger](https://community.n8n.io/t/getting-authentication-data-from-chat-trigger-node/194016) *(community source)*
+26. [n8n — Workflow settings](https://docs.n8n.io/workflows/settings/)
+27. [n8n — Install private nodes](https://docs.n8n.io/connect/create-nodes/deploy-your-node/install-private-nodes)
 
 n8n behaviour can differ between versions; verify on the version you run.
