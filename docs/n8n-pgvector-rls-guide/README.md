@@ -15,6 +15,7 @@ It covers:
 - **Credential lifecycle**: why the platform team creates credentials, automating it through the n8n public API, personal workflows, rotation (two logins per group role, or external secrets) and automated offboarding.
 - **Creating roles without a DBA for every project**: request per role, `CREATEROLE`, a pre-created role pool, or a role "vending" function.
 - **Metadata management** with a dataset registry as the single source of truth, and a **tested** SQL implementation of the three scopes with RLS.
+- **Gate 3 (RLS) implementation and operations**: how PostgreSQL applies RLS, roles and who uses them, step-by-step implementation, performance, a day-to-day runbook (registration, sharing, reclassification, retention purge, access reviews, health checks, change management, incident kill switch) and common mistakes. Backed by tested operations SQL and an automated 21-check test suite.
 - **Building a custom node** (appendix): platform sub-workflow as a tool, a programmatic node with its own credential type, or a vector store sub-node; getting a **verified** user identity from a signed token; delivery in a restricted environment. Includes a type-checked node sketch and a tested SQL contract.
 
 > Design proposal for discussion. Generic example: hosts, names and organisation details are placeholders.
@@ -23,10 +24,12 @@ It covers:
 
 | Path | What |
 |---|---|
-| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (22 pages, with references), printed from the English MkDocs page |
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (30 pages, with references), printed from the English MkDocs page |
 | `diagrams/*.mmd` | The figures as Mermaid sources |
 | `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>` |
 | `sql/dataset_registry_rls.sql` | Tested dataset registry with RLS (mine / shared / public) |
+| `sql/dataset_registry_ops.sql` | Operations: audit trail, loader stamp, auditor and maintainer roles, access matrix, health checks, kill switch |
+| `sql/tests/run_rls_tests.sh` | Automated RLS test suite (21 checks) for CI and after every change |
 | `custom-node-sketch/` | Custom n8n node sketch (TypeScript + SQL contract + Dockerfile) for approach 2 of the appendix |
 | `mkdocs/` | The guide as one Markdown page (English and Spanish) with inline Mermaid, ready for MkDocs Material |
 
@@ -76,5 +79,6 @@ Official documentation the guide relies on (numbers match the `[n]` markers in t
 25. [n8n community — Getting authentication data from the Chat Trigger](https://community.n8n.io/t/getting-authentication-data-from-chat-trigger-node/194016) *(community source)*
 26. [n8n — Workflow settings](https://docs.n8n.io/workflows/settings/)
 27. [n8n — Install private nodes](https://docs.n8n.io/connect/create-nodes/deploy-your-node/install-private-nodes)
+28. [PostgreSQL — CREATE VIEW (`security_invoker`)](https://www.postgresql.org/docs/current/sql-createview.html)
 
 n8n behaviour can differ between versions; verify on the version you run.

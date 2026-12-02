@@ -1,6 +1,6 @@
 # Custom node sketch: Governed Knowledge
 
-Starting point for **approach 2** in the guide (§8): a programmatic n8n node with its **own credential type**, fixed operations and a **verified user identity**.
+Starting point for **approach 2** in the guide (§9): a programmatic n8n node with its **own credential type**, fixed operations and a **verified user identity**.
 
 | File | What |
 |---|---|
