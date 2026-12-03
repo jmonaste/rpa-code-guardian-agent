@@ -1,7 +1,11 @@
 -- Contract between the Governed Knowledge node and the database (option B: the person is the caller).
 -- Tested on PostgreSQL 15.20 with pgvector 0.8.0, and on PostgreSQL 16 with pgvector 0.6.
 -- Run as <admin-role> on <usecase-db>.
--- Placeholders: <admin-role>, <usecase-db>, <dims>, <max-rank>, <node-login-role>
+-- Placeholders: <admin-role>, <usecase-db>, <dims>, <max-rank>, <node-login-role>, <fn-owner-role>
+--
+-- <fn-owner-role> is a NOLOGIN role created by the DB team; <admin-role> is a member of it.
+-- It owns kb.search and kb.ingest and must NOT be a member of kb_auditor or kb_maintainer:
+-- the functions would inherit their policies and return every row.
 --
 -- The node's login role has NO table privileges: it can only EXECUTE kb.search and kb.ingest.
 -- Each function sets app.user for the current transaction only (set_config(..., true)),
@@ -76,6 +80,15 @@ REVOKE ALL ON ALL FUNCTIONS IN SCHEMA kb FROM PUBLIC;
 GRANT CONNECT ON DATABASE <usecase-db> TO <node-login-role>;
 GRANT USAGE ON SCHEMA kb TO <node-login-role>;
 GRANT EXECUTE ON FUNCTION kb.search(text, vector, int), kb.ingest(text, uuid, text, vector) TO <node-login-role>;
+
+-- Function owner: only what the two functions need
+GRANT USAGE, CREATE ON SCHEMA kb TO <fn-owner-role>;
+GRANT SELECT, INSERT ON kb.n8n_vectors TO <fn-owner-role>;
+GRANT SELECT ON kb.datasets, kb.grants TO <fn-owner-role>;
+GRANT EXECUTE ON FUNCTION kb.caller(), kb.visible(uuid) TO <fn-owner-role>;
+ALTER FUNCTION kb.search(text, vector, int) OWNER TO <fn-owner-role>;
+ALTER FUNCTION kb.ingest(text, uuid, text, vector) OWNER TO <fn-owner-role>;
+REVOKE CREATE ON SCHEMA kb FROM <fn-owner-role>;
 
 -- ===== Checks performed (expected results) =====
 -- alice ingests into her dataset ............. OK

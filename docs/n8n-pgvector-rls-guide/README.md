@@ -26,8 +26,10 @@ It covers:
 
 | Path | What |
 |---|---|
-| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (with references), printed from the English MkDocs page |
+| `n8n-pgvector-rls-guide.pdf` | Illustrated guide (with references), printed from the English MkDocs page (2 December 2026; the Markdown page is newer) |
 | `diagrams/*.mmd` | The figures as Mermaid sources |
+| `mkdocs/n8n-data-access-options.md` | **Start here**: requirements, implementation options and restrictions on one page (also in Spanish: `n8n-acceso-datos-opciones.md`) |
+| `sql/demo_session_variable_bypass.sql` | One-minute demo: why free SQL breaks RLS based on a session variable |
 | `sql/rag_onboarding_template.sql` | Project onboarding SQL with `<placeholders>`, split into DB team / platform / each login (PostgreSQL 15) |
 | `sql/dataset_registry_rls.sql` | Tested dataset registry with RLS (mine / shared / public) |
 | `sql/dataset_registry_ops.sql` | Operations: audit trail, loader stamp, auditor and maintainer roles, access matrix, health checks, kill switch |
