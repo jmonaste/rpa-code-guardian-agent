@@ -1,0 +1,113 @@
+{
+  "name": "AgentHub VAL demo 00 - Preflight checks",
+  "nodes": [
+    {
+      "parameters": {},
+      "id": "c35d5021-ac9e-4565-8434-01c7b97ab3f4",
+      "name": "Run preflight",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT\n  current_user                                   AS db_role,\n  current_database()                             AS database,\n  current_setting('search_path')                 AS search_path,\n  current_schemas(false)                         AS effective_schemas,\n  split_part(version(), ' ', 2)                  AS postgres_version,\n  (SELECT extversion FROM pg_extension WHERE extname = 'vector') AS pgvector_version,\n  (SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid())     AS ssl_on,\n  (SELECT string_agg(nspname || ' (usage=' || has_schema_privilege(nspname, 'USAGE')\n                             || ', create=' || has_schema_privilege(nspname, 'CREATE') || ')', '; ')\n     FROM pg_namespace\n    WHERE nspname NOT LIKE 'pg\\_%' AND nspname <> 'information_schema') AS schema_privileges,\n  to_regclass('demo_rag_vectors')::text          AS demo_table_resolves_to,\n  (SELECT string_agg(DISTINCT n.nspname || '.' || c.relname, ', ')\n     FROM pg_attribute a\n     JOIN pg_class c     ON c.oid = a.attrelid AND c.relkind = 'r'\n     JOIN pg_namespace n ON n.oid = c.relnamespace\n     JOIN pg_type t      ON t.oid = a.atttypid AND t.typname = 'vector'\n    WHERE has_schema_privilege(n.oid, 'USAGE')\n      AND has_table_privilege(c.oid, 'SELECT'))  AS readable_vector_tables;",
+        "options": {}
+      },
+      "id": "fc3d7616-0482-4599-a281-dcec2b88e450",
+      "name": "DB identity, pgvector and privileges",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        260,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "url": "<llm-base-url>/models",
+        "authentication": "predefinedCredentialType",
+        "nodeCredentialType": "openAiApi",
+        "options": {}
+      },
+      "id": "9d76e983-2eee-4854-ad6b-d8581ea50cf2",
+      "name": "List LLM gateway models",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        260,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// One item per model id served by the LLM gateway. Look for an embedding model.\nconst data = $input.first().json.data ?? [];\nreturn data.map(m => ({ json: { id: m.id, looks_like_embedding: /embed/i.test(m.id) } }));"
+      },
+      "id": "cbe303d7-be66-40bf-9bf1-34da655ce455",
+      "name": "Model ids",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        120
+      ]
+    },
+    {
+      "parameters": {
+        "content": "## 00 Preflight\nSelect the Postgres credential of the test project and the OpenAI-type credential pointing to the LLM gateway.\n\nExpected: pgvector_version not null, ssl_on true, search_path starting with the project schema, create=true on that schema, and at least one embedding model in the list.",
+        "width": 520,
+        "height": 220
+      },
+      "id": "3b692f79-f8ff-45d6-be16-566befb0126f",
+      "name": "Note 00 Preflight",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -360
+      ]
+    }
+  ],
+  "connections": {
+    "Run preflight": {
+      "main": [
+        [
+          {
+            "node": "DB identity, pgvector and privileges",
+            "type": "main",
+            "index": 0
+          },
+          {
+            "node": "List LLM gateway models",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "List LLM gateway models": {
+      "main": [
+        [
+          {
+            "node": "Model ids",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": false
+  },
+  "tags": [],
+  "active": false
+}
