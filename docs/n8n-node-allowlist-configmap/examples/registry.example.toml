@@ -1,0 +1,93 @@
+# Example node registry. Made up: replace it with your own registry.
+# Only [[node]] entries are read by registry_to_configmap.py; the other
+# tables (policies, human approval) are for the CI/CD workflow checks.
+
+[policy.input_guardrails]
+required_checks = ["jailbreak", "pii"]
+
+[[human_approval]]
+parameter = "operation"
+value = "sendAndWait"
+
+# --- core nodes: without them nobody can build a basic workflow ---
+[[node]]
+type = "n8n-nodes-base.manualTrigger"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.formTrigger"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.scheduleTrigger"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.if"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.set"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.merge"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+[[node]]
+type = "n8n-nodes-base.stickyNote"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-01"
+
+# --- AI nodes ---
+[[node]]
+type = "@n8n/n8n-nodes-langchain.agent"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-15"
+
+[[node]]
+type = "@n8n/n8n-nodes-langchain.lmChatOpenAi"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-15"
+
+[[node]]
+type = "@n8n/n8n-nodes-langchain.embeddingsOpenAi"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-15"
+
+[[node]]
+type = "@n8n/n8n-nodes-langchain.vectorStorePGVector"
+status = "approved"
+component_kind = "node"
+approved_on = "2026-10-15"
+
+# --- custom nodes: CUSTOM. is replaced with the package name ---
+[[node]]
+type = "CUSTOM.governedKnowledge"
+status = "approved"
+component_kind = "node (custom)"
+approved_on = "2026-11-02"
+allowed_actions = [
+  { operation = "search", allowed = true, human_in_loop = false },
+]
+
+[[node]]
+type = "CUSTOM.ticketReader"
+status = "pending"
+component_kind = "node (custom)"
