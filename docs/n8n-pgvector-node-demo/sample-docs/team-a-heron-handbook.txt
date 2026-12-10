@@ -1,7 +1,7 @@
 PROJECT HERON - TEAM A HANDBOOK (FICTIONAL TEST DOCUMENT)
 
 This document is fictional. It exists only to test document ingestion and retrieval
-in the AgentHub validation environment. It contains no company information.
+with n8n and pgvector. Names, places and numbers are made up.
 
 1. Purpose of Project Heron
 Project Heron is an imaginary initiative that sorts incoming parcels in a fictional

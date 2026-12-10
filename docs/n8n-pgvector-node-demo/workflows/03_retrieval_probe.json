@@ -1,5 +1,5 @@
 {
-  "name": "AgentHub VAL demo 03 - Retrieval probe",
+  "name": "pgvector demo 03 - Retrieval probe",
   "nodes": [
     {
       "parameters": {},
@@ -92,7 +92,7 @@
         "options": {}
       },
       "id": "227f605c-7ac4-4341-8406-cd04006376a2",
-      "name": "Embeddings A (LLM gateway)",
+      "name": "Embeddings A (OpenAI-compatible)",
       "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
       "typeVersion": 1.2,
       "position": [
@@ -106,7 +106,7 @@
         "options": {}
       },
       "id": "384766d7-7dfc-44fe-998b-ccafd42245ee",
-      "name": "Embeddings B (LLM gateway)",
+      "name": "Embeddings B (OpenAI-compatible)",
       "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
       "typeVersion": 1.2,
       "position": [
@@ -158,7 +158,7 @@
         ]
       ]
     },
-    "Embeddings A (LLM gateway)": {
+    "Embeddings A (OpenAI-compatible)": {
       "ai_embedding": [
         [
           {
@@ -169,7 +169,7 @@
         ]
       ]
     },
-    "Embeddings B (LLM gateway)": {
+    "Embeddings B (OpenAI-compatible)": {
       "ai_embedding": [
         [
           {

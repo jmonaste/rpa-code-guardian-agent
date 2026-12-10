@@ -1,6 +1,6 @@
--- AgentHub VAL demo - database-level isolation tests
+-- pgvector demo - database-level isolation tests
 -- Needs TWO project roles to be meaningful (role 1 = project 1, role 2 = project 2).
--- If only one role exists in VAL today, run part A only and record part B as "not testable yet".
+-- With a single role you can only run part A.
 --
 -- Placeholders:
 --   <usecase-db>   use-case database (pgvector)
@@ -9,7 +9,7 @@
 --   <proj2-schema> schema of project 2
 --
 -- Expected results were checked on PostgreSQL 16.15 + pgvector 0.6.0 with the same
--- grants as the onboarding template. Target in VAL is PostgreSQL 15: record any difference.
+-- grants as the rls-guide onboarding SQL. On other PostgreSQL versions, note any difference.
 
 -- ==========================================================================
 -- A. Connected as ROLE 1 (owner of the demo data)
@@ -18,14 +18,14 @@
 -- A1. Every PGVector node call (insert AND retrieval) first runs these two statements.
 --     Expected: NOTICE "extension vector already exists" and NOTICE "relation already exists".
 --     If you get "permission denied for schema", the role lacks CREATE on its schema and the
---     node will fail on every call, even read-only ones (finding F1).
+--     node will fail on every call, even read-only ones (note N1).
 CREATE EXTENSION IF NOT EXISTS vector;
 CREATE TABLE IF NOT EXISTS demo_rag_vectors (
   "id" uuid NOT NULL DEFAULT gen_random_uuid() PRIMARY KEY,
   "text" text, "metadata" jsonb, "embedding" vector);
 
 -- A2. Collection mode against tables the role does not own.
---     Expected when the platform admin owns the table: ERROR "must be owner of table" (finding F3).
+--     Expected when an admin role owns the table: ERROR "must be owner of table" (note N3).
 --     Run only on a scratch table; ROLLBACK keeps the schema unchanged.
 BEGIN;
 ALTER TABLE demo_rag_vectors ADD COLUMN collection_id uuid;
@@ -64,9 +64,9 @@ WHERE c.relname = 'demo_rag_vectors'
   AND has_table_privilege(c.oid, 'SELECT');
 
 -- ==========================================================================
--- C. Connected as the PLATFORM ADMIN (optional, for the record)
+-- C. Connected as the DATABASE ADMIN (optional)
 -- ==========================================================================
 
--- C1. Operators with the admin login see every project's chunks. That is the expected
---     operator access; keep that login in the team's password vault and out of n8n credentials.
+-- C1. The admin login sees every project's chunks. That is normal; just keep that login
+--     out of n8n credentials.
 -- SELECT metadata->>'owner', count(*) FROM <proj1-schema>.demo_rag_vectors GROUP BY 1;

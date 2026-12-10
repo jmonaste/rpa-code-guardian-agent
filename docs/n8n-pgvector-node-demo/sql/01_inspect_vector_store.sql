@@ -1,4 +1,4 @@
--- AgentHub VAL demo - inspect what the PGVector node wrote
+-- pgvector demo - inspect what the PGVector node wrote
 -- Run connected as the demo project's DB role (same login as the n8n credential),
 -- from psql, DBeaver, or an n8n Postgres node (one statement per node execution).
 -- The role's search_path resolves demo_rag_vectors to the project schema.
@@ -6,7 +6,7 @@
 
 -- 1. Where the table is, who owns it, and how the vector column is typed.
 --    "vector" without a number = created by the node (no dimension, so no HNSW index possible).
---    "vector(1024)" or similar = pre-created by the platform team.
+--    "vector(1024)" or similar = pre-created by whoever set up the database.
 SELECT to_regclass('demo_rag_vectors')::text                   AS table_resolves_to,
        pg_get_userbyid(c.relowner)                              AS table_owner,
        format_type(a.atttypid, a.atttypmod)                     AS embedding_type,

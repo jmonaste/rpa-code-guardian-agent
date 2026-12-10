@@ -1,5 +1,5 @@
 {
-  "name": "AgentHub VAL demo 00 - Preflight checks",
+  "name": "pgvector demo 00 - Preflight checks",
   "nodes": [
     {
       "parameters": {},
@@ -35,7 +35,7 @@
         "options": {}
       },
       "id": "9d76e983-2eee-4854-ad6b-d8581ea50cf2",
-      "name": "List LLM gateway models",
+      "name": "List available models",
       "type": "n8n-nodes-base.httpRequest",
       "typeVersion": 4.2,
       "position": [
@@ -45,7 +45,7 @@
     },
     {
       "parameters": {
-        "jsCode": "// One item per model id served by the LLM gateway. Look for an embedding model.\nconst data = $input.first().json.data ?? [];\nreturn data.map(m => ({ json: { id: m.id, looks_like_embedding: /embed/i.test(m.id) } }));"
+        "jsCode": "// One item per model id served by your OpenAI-compatible API. Look for an embedding model.\nconst data = $input.first().json.data ?? [];\nreturn data.map(m => ({ json: { id: m.id, looks_like_embedding: /embed/i.test(m.id) } }));"
       },
       "id": "cbe303d7-be66-40bf-9bf1-34da655ce455",
       "name": "Model ids",
@@ -58,7 +58,7 @@
     },
     {
       "parameters": {
-        "content": "## 00 Preflight\nSelect the Postgres credential of the test project and the OpenAI-type credential pointing to the LLM gateway.\n\nExpected: pgvector_version not null, ssl_on true, search_path starting with the project schema, create=true on that schema, and at least one embedding model in the list.",
+        "content": "## 00 Preflight\nSelect the Postgres credential of the test project and the OpenAI-type credential of your LLM provider.\n\nExpected: pgvector_version not null, ssl_on true, search_path starting with the project schema, create=true on that schema, and at least one embedding model in the list.",
         "width": 520,
         "height": 220
       },
@@ -82,14 +82,14 @@
             "index": 0
           },
           {
-            "node": "List LLM gateway models",
+            "node": "List available models",
             "type": "main",
             "index": 0
           }
         ]
       ]
     },
-    "List LLM gateway models": {
+    "List available models": {
       "main": [
         [
           {
