@@ -1,0 +1,74 @@
+# Example pipeline for the deployment repository (GitLab CI syntax).
+# Adapt names and paths. Credentials come from masked, protected CI/CD
+# variables, never from this file:
+#   REGISTRY_REPO_URL  HTTPS URL of the registry repository (no credential in it)
+#   REGISTRY_TOKEN     read-only access token for that repository
+#   OC_SERVER, OC_TOKEN, OC_NAMESPACE   cluster login (level 3 only)
+#   N8N_MAIN, N8N_WORKER                Deployment names
+# The job image needs git, python >= 3.11 and, for the deploy job, the oc client.
+
+variables:
+  CUSTOM_PACKAGE: n8n-nodes-example
+  CONFIGMAP_FILE: k8s/n8n-node-allowlist.yaml
+  GUIDE_DIR: docs/n8n-node-allowlist-configmap
+
+stages: [test, propose, deploy]
+
+.fetch_registry: &fetch_registry
+  - git clone --depth 1 --branch "${REGISTRY_REF:-main}"
+      "https://oauth2:${REGISTRY_TOKEN}@${REGISTRY_REPO_URL#https://}" /tmp/registry
+  - export REGISTRY_COMMIT=$(git -C /tmp/registry rev-parse --short HEAD)
+
+# Level 1: every merge request runs the tests and checks that the committed
+# ConfigMap is still what the registry produces.
+allowlist-check:
+  stage: test
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "merge_request_event"
+  script:
+    - python -m unittest discover -s "$GUIDE_DIR/tests"
+    - *fetch_registry
+    - python "$GUIDE_DIR/scripts/registry_to_configmap.py" /tmp/registry/registry.toml
+        --custom-package "$CUSTOM_PACKAGE" --source-ref "registry@$REGISTRY_COMMIT"
+        --output "$CONFIGMAP_FILE" --check
+
+# Level 2: a scheduled pipeline proposes a merge request when the registry
+# changed. A person reviews the diff (one node per line) and merges it.
+allowlist-propose:
+  stage: propose
+  rules:
+    - if: $CI_PIPELINE_SOURCE == "schedule" && $ALLOWLIST_PROPOSE == "1"
+  script:
+    - *fetch_registry
+    - python "$GUIDE_DIR/scripts/registry_to_configmap.py" /tmp/registry/registry.toml
+        --custom-package "$CUSTOM_PACKAGE" --source-ref "registry@$REGISTRY_COMMIT"
+        --output "$CONFIGMAP_FILE"
+    - if git diff --quiet -- "$CONFIGMAP_FILE"; then echo "no change"; exit 0; fi
+    - BRANCH="chore/node-allowlist-$REGISTRY_COMMIT"
+    - git switch -c "$BRANCH"
+    - git commit -m "chore: node allowlist from registry@$REGISTRY_COMMIT" -- "$CONFIGMAP_FILE"
+    # GitLab push options open the merge request without an API call. The job
+    # needs write access to this repository (for example a project access
+    # token kept in a masked variable).
+    - git push origin "$BRANCH"
+        -o merge_request.create
+        -o merge_request.target="$CI_DEFAULT_BRANCH"
+        -o merge_request.title="Node allowlist from registry@$REGISTRY_COMMIT"
+
+# Level 3: after the merge, a person presses "play" to apply it.
+allowlist-deploy:
+  stage: deploy
+  rules:
+    - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
+      changes: [k8s/n8n-node-allowlist.yaml]
+      when: manual
+  environment: { name: n8n-$OC_NAMESPACE }
+  resource_group: n8n-$OC_NAMESPACE   # one deployment at a time
+  script:
+    - oc login --server="$OC_SERVER" --token="$OC_TOKEN" > /dev/null
+    - oc project "$OC_NAMESPACE"
+    - oc diff -f "$CONFIGMAP_FILE" || true          # show what changes
+    - oc apply -f "$CONFIGMAP_FILE"
+    - oc rollout restart "deployment/$N8N_MAIN" "deployment/$N8N_WORKER"
+    - oc rollout status "deployment/$N8N_MAIN" --timeout=10m
+    - oc rollout status "deployment/$N8N_WORKER" --timeout=10m
