@@ -3,8 +3,9 @@
 # variables, never from this file:
 #   REGISTRY_REPO_URL  HTTPS URL of the registry repository (no credential in it)
 #   REGISTRY_TOKEN     read-only access token for that repository
-#   OC_SERVER, OC_TOKEN, OC_NAMESPACE   cluster login (level 3 only)
-#   N8N_MAIN, N8N_WORKER                Deployment names
+#   OC_SERVER, OC_TOKEN, OC_PROJECT     OpenShift login and project (level 3 only);
+#                                       OC_TOKEN is the service account token (guide, 8.2)
+#   N8N_MAIN, N8N_WORKER                Deployment names (not DeploymentConfigs: guide, O2)
 # The job image needs git, python >= 3.11 and, for the deploy job, the oc client.
 
 variables:
@@ -62,11 +63,11 @@ allowlist-deploy:
     - if: $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH
       changes: [k8s/n8n-node-allowlist.yaml]
       when: manual
-  environment: { name: n8n-$OC_NAMESPACE }
-  resource_group: n8n-$OC_NAMESPACE   # one deployment at a time
+  environment: { name: n8n-$OC_PROJECT }
+  resource_group: n8n-$OC_PROJECT   # one deployment at a time
   script:
     - oc login --server="$OC_SERVER" --token="$OC_TOKEN" > /dev/null
-    - oc project "$OC_NAMESPACE"
+    - oc project "$OC_PROJECT"
     - oc diff -f "$CONFIGMAP_FILE" || true          # show what changes
     - oc apply -f "$CONFIGMAP_FILE"
     - oc rollout restart "deployment/$N8N_MAIN" "deployment/$N8N_WORKER"
