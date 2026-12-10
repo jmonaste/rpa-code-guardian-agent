@@ -1,6 +1,6 @@
-# n8n node allowlist with a ConfigMap, step by step
+# n8n node allowlist on OpenShift with a ConfigMap, step by step
 
-A hands-on guide to make an n8n instance on Kubernetes or OpenShift load **only the nodes approved in a node registry**, and to keep that list up to date without editing the Helm values file by hand every time the registry changes.
+A hands-on guide to make an n8n instance on OpenShift load **only the nodes approved in a node registry**, and to keep that list up to date without editing the Helm values file by hand every time the registry changes.
 
 You will:
 
@@ -8,6 +8,8 @@ You will:
 2. **Set up**, once, the ConfigMap that holds the list and connect n8n to it.
 3. **Operate**: generate, review and apply a registry change with one script and three commands.
 4. **Automate** as much of that cycle as you want, without removing the human review.
+
+> **OpenShift and Kubernetes.** OpenShift runs on Kubernetes. The objects this guide uses (ConfigMap, Deployment, Role, RoleBinding, ServiceAccount) are Kubernetes objects that OpenShift uses as they are, and `oc` accepts the same commands as `kubectl` and a few more. What is specific to OpenShift is in section 4.3. On plain Kubernetes, everything works by replacing `oc` with `kubectl` and "project" with "namespace".
 
 Spanish version: [GUIA-ES.md](GUIA-ES.md). Placeholders `<...>` and files are listed in the [README](README.md).
 
@@ -57,7 +59,7 @@ n8n decides **at start-up** which node types it loads. A node that is not loaded
 
 ## 3. The solution: a ConfigMap generated from the registry
 
-A **ConfigMap** is a Kubernetes object that stores key-value pairs. A pod can read an environment variable from a ConfigMap instead of carrying the value in its definition. The Helm values file then only says "read `NODES_INCLUDE` from the ConfigMap `n8n-node-allowlist`", and that line never changes again. The list lives in the ConfigMap, and the ConfigMap is generated from the registry.
+A **ConfigMap** is an OpenShift object (a Kubernetes one, really) that stores key-value pairs. A pod can read an environment variable from a ConfigMap instead of carrying the value in its definition. The Helm values file then only says "read `NODES_INCLUDE` from the ConfigMap `n8n-node-allowlist`", and that line never changes again. The list lives in the ConfigMap, and the ConfigMap is generated from the registry.
 
 ```mermaid
 flowchart LR
@@ -99,12 +101,12 @@ flowchart LR
 
 | # | Item | Notes |
 |---|---|---|
-| 1 | n8n deployed with Helm on Kubernetes or OpenShift | A version that already honours `NODES_INCLUDE` |
-| 2 | The names of the n8n Deployments | `<n8n-main>` and, in queue mode, `<n8n-worker>` |
+| 1 | n8n deployed with Helm in an OpenShift 4 project | A version that already honours `NODES_INCLUDE` |
+| 2 | The names of the project and of the n8n Deployments | `<project>`, `<n8n-main>` and, in queue mode, `<n8n-worker>` (section 4.3) |
 | 3 | Access to the registry repository (`registry.toml`) | Read access; note the commit you use |
 | 4 | The deployment repository (Helm values) | Where the script and the ConfigMap will live |
 | 5 | Python 3.11 or later | Standard library only (`tomllib`) |
-| 6 | The `oc` (or `kubectl`) and `helm` clients, logged in to the cluster | Permission to create a ConfigMap and restart the Deployments |
+| 6 | The `oc` and `helm` clients, logged in (`oc login`) | `edit` or `admin` role in the project: create a ConfigMap and restart the Deployments |
 | 7 | The npm package name of your custom nodes | `<custom-package>`, e.g. `n8n-nodes-example` |
 
 ### 4.2 What the registry looks like
@@ -119,6 +121,17 @@ component_kind = "node (custom)"    # only for the summary
 ```
 
 The other fields (`allowed_actions`, `approved_by`, the `[policy.*]` and `[[human_approval]]` tables) are used by the CI workflow validation, not by this list. A full example is in [`examples/registry.example.toml`](examples/registry.example.toml).
+
+### 4.3 OpenShift specifics
+
+| # | Topic | What is different on OpenShift | What to do |
+|---|---|---|---|
+| O1 | **Project** | A project is a Kubernetes namespace with its own permissions and quotas. Every object in this guide lives in the n8n project. | Start with `oc project <project>`. The guide's commands also carry `-n <project>` so they do not depend on the active project. |
+| O2 | **Deployment or DeploymentConfig** | OpenShift has an older object of its own, `DeploymentConfig`, deprecated since version 4.14. `oc rollout restart` does not work with it. | Check what you have: `oc get deploy,dc -n <project>`. With Helm they are normally Deployments. If they were DeploymentConfigs, replace `oc rollout restart deployment/<x>` with `oc rollout latest dc/<x>`. |
+| O3 | **Random user in the pods** | With the `restricted-v2` security context constraint (SCC), containers run as a random user, not the image's user. | It does not affect environment variables. It does affect the writable paths in step 4: use `/tmp` or the n8n data folder. |
+| O4 | **Service account tokens** | Since OpenShift 4.16, a permanent token is no longer created for each service account. | For the level 3 CI job, a short-lived token (`oc create token`) or a Secret of type `kubernetes.io/service-account-token` (section 8.2). The cluster administrators decide. |
+| O5 | **Image registry** | The n8n image may come from the OpenShift integrated registry or from an external one that scans for vulnerabilities and blocks images. | Before each restart, check the image's scan status (N11). |
+| O6 | **Web console** | Almost everything the guide does with `oc` can be seen in the console. | In the *Administrator* view: *Workloads → ConfigMaps* for the list and *Workloads → Deployments* for the restart and its pods. Menu names can change between versions. |
 
 ---
 
@@ -267,35 +280,36 @@ workflow 12 'Ticket intake' (active) uses: n8n-nodes-base.ssh
 
 Talk to the owners of those workflows before going on. The exported file does not contain credential secrets, but it does contain the workflows' content: delete it when you are done.
 
-> If the container's file system is read-only, use a writable path (for example the n8n data folder) instead of `/tmp`.
+> The pod runs as a random user (O3). If `/tmp` is not writable, use the n8n data folder.
 
 ### Step 5. Create the ConfigMap in the cluster
 
 The ConfigMap first, Helm after (N13):
 
 ```bash
-oc apply -f k8s/n8n-node-allowlist.yaml -n <namespace>
-oc get configmap n8n-node-allowlist -n <namespace>
+oc project <project>
+oc apply -f k8s/n8n-node-allowlist.yaml -n <project>
+oc get configmap n8n-node-allowlist -n <project>
 ```
 
-Creating the ConfigMap changes nothing in n8n yet: no pod reads it.
+Creating the ConfigMap changes nothing in n8n yet: no pod reads it. In the console you will find it under *Workloads → ConfigMaps* (O6).
 
 ### Step 6. Connect n8n to the ConfigMap with Helm
 
 This is the only `helm upgrade` of the setup. Before it:
 
 1. **Check the image** in the image registry: the tag the values file uses, and a vulnerability scan that finished without error and without critical vulnerabilities. An `upgrade` creates new pods and pulls the image again.
-2. **Note the current revision**, in case you need to go back: `helm history n8n -n <namespace>`.
+2. **Note the current revision**, in case you need to go back: `helm history n8n -n <project>`.
 
 Then:
 
 ```bash
-helm upgrade n8n <chart> -f helm/values-<env>.yaml -n <namespace>
-oc rollout status deployment/<n8n-main> -n <namespace> --timeout=10m
-oc rollout status deployment/<n8n-worker> -n <namespace> --timeout=10m
+helm upgrade n8n <chart> -f helm/values-<env>.yaml -n <project>
+oc rollout status deployment/<n8n-main> -n <project> --timeout=10m
+oc rollout status deployment/<n8n-worker> -n <project> --timeout=10m
 ```
 
-If the new pods do not start, the old ones keep serving if the Deployment uses `RollingUpdate` (N11). Go back with `helm rollback n8n <previous-revision> -n <namespace>` and find the cause with `oc describe pod <pod>`.
+If the new pods do not start, the old ones keep serving if the Deployment uses `RollingUpdate` (N11). Go back with `helm rollback n8n <previous-revision> -n <project>` and find the cause with `oc describe pod <pod>`.
 
 Commit the generated ConfigMap and the values file change together, with the registry commit in the message.
 
@@ -303,11 +317,17 @@ Commit the generated ConfigMap and the values file change together, with the reg
 
 Three checks, from the quickest to the most reliable:
 
-**1. The variable reaches the pod**, in the main pod and in a worker:
+**1. The variable reaches the pod**, in the main pod and in a worker. First the definition: OpenShift tells you where each variable comes from.
 
 ```bash
-oc exec deploy/<n8n-main> -n <namespace> -- printenv NODES_INCLUDE
-oc exec deploy/<n8n-worker> -n <namespace> -- printenv NODES_INCLUDE
+oc set env deployment/<n8n-main> --list -n <project>
+```
+
+You should see `# NODES_INCLUDE from configmap n8n-node-allowlist, key NODES_INCLUDE`, and the same for `NODES_EXCLUDE`. Repeat with `<n8n-worker>`. Then the value the running pod sees:
+
+```bash
+oc exec deploy/<n8n-main> -n <project> -- printenv NODES_INCLUDE
+oc exec deploy/<n8n-worker> -n <project> -- printenv NODES_INCLUDE
 ```
 
 **2. n8n loaded exactly the list.** Open `https://<n8n-host>/types/nodes.json` in the browser while logged in, save the page as `nodes.json` and run:
@@ -363,11 +383,11 @@ If the registry changed but not in its approved nodes (for example, only in the 
 **5. Apply.** From the updated main branch:
 
 ```bash
-oc diff -f k8s/n8n-node-allowlist.yaml -n <namespace>
-oc apply -f k8s/n8n-node-allowlist.yaml -n <namespace>
-oc rollout restart deployment/<n8n-main> deployment/<n8n-worker> -n <namespace>
-oc rollout status deployment/<n8n-main> -n <namespace> --timeout=10m
-oc rollout status deployment/<n8n-worker> -n <namespace> --timeout=10m
+oc diff -f k8s/n8n-node-allowlist.yaml -n <project>
+oc apply -f k8s/n8n-node-allowlist.yaml -n <project>
+oc rollout restart deployment/<n8n-main> deployment/<n8n-worker> -n <project>
+oc rollout status deployment/<n8n-main> -n <project> --timeout=10m
+oc rollout status deployment/<n8n-worker> -n <project> --timeout=10m
 ```
 
 `oc diff` shows what will change in the cluster and applies nothing. Before the restart, check the image as in step 6 (N11).
@@ -382,7 +402,7 @@ Helm is not needed at any point.
 
 | Situation | What to do |
 |---|---|
-| The new pods do not start after the restart | With `RollingUpdate`, the old ones keep serving. `oc rollout undo deployment/<n8n-main>` goes back to the previous template, but **the pods will read the ConfigMap as it is now**: if the list is the problem, fix the list |
+| The new pods do not start after the restart | Check the events in the console (*Workloads → Deployments*, *Events* tab) or with `oc get events -n <project>`. With `RollingUpdate`, the old ones keep serving. `oc rollout undo deployment/<n8n-main>` goes back to the previous template, but **the pods will read the ConfigMap as it is now**: if the list is the problem, fix the list |
 | The new list breaks something | `git revert` the ConfigMap commit, `oc apply` and `rollout restart`. The Git history is the history of the list |
 | You need to go back to before the setup | `helm rollback` to the revision noted in step 6. The pods read the list written in the values again (if there was one). The ConfigMap stays in the cluster, unused |
 
@@ -435,7 +455,16 @@ If your team decided that nodes are enabled manually at each deployment, levels 
 - restart and follow the two n8n Deployments (no other);
 - read ReplicaSets and pods so that `rollout status` can report progress.
 
-Kubernetes cannot restrict `create` by name, so an administrator creates the ConfigMap once (step 5) and the account only updates it. This account and its token must be approved by the security and cluster owners.
+OpenShift (like Kubernetes) cannot restrict `create` by name, so a person with the `admin` or `edit` role in the project creates the ConfigMap once (step 5) and the account only updates it.
+
+**The CI token.** Since OpenShift 4.16 there is no automatic permanent token (O4). Two options:
+
+| Option | How | Keep in mind |
+|---|---|---|
+| Short-lived token | `oc create token n8n-allowlist-deployer -n <project> --duration=<time>` | It expires: renew it in the CI variable. The cluster may cap the maximum duration |
+| Permanent token | A Secret of type `kubernetes.io/service-account-token` with the annotation `kubernetes.io/service-account.name: n8n-allowlist-deployer` (there is one commented out in the YAML) | It does not expire: if it leaks, it works until the Secret is deleted |
+
+The token goes in a masked, protected CI variable, never in the repository. Someone with the `admin` role in the project can create the Role and the RoleBinding, but cannot grant permissions they do not have. This account and its token must be approved by the security and cluster owners.
 
 ### 8.3 Other ways to restart
 
@@ -455,6 +484,7 @@ Kubernetes cannot restrict `create` by name, so an administrator creates the Con
 | A custom node is missing | Package name different from `--custom-package`, or the package is not in the image | Find the real type in `/types/nodes.json` |
 | Workers run nodes the editor does not show (or the other way round) | The variable reaches only one of the Deployments (N6) | Step 3: `valueFrom` must be in all of them |
 | `CreateContainerConfigError` | The ConfigMap does not exist or the key is misspelt (N13) | `oc get configmap n8n-node-allowlist`; check the keys |
+| `oc rollout restart` says the resource does not exist or cannot be restarted | n8n is deployed as a `DeploymentConfig` (O2) | `oc rollout latest dc/<name>` |
 | I changed the ConfigMap and nothing happens | n8n only reads the variables at start-up (N7) | `oc rollout restart` |
 | `ErrImagePull` or `ImagePullBackOff` after the restart | The image registry blocks the image (for example, a scan in error) | With `RollingUpdate` the old pods keep serving. Ask for the image to be scanned again; do not restart until then |
 | `ERROR: … would be removed` | More nodes are removed than usual | Check the registry; if it is right, `--allow-removals` |
@@ -470,7 +500,7 @@ Kubernetes cannot restrict `create` by name, so an administrator creates the Con
 | The list works per node, not per operation | Every operation of an approved node is visible, even if the registry marks some as not allowed | Workflow validation in CI, and trimmed custom nodes |
 | Integrations that n8n generates from a credential run on top of the HTTP Request node | If HTTP Request is in the list, those integrations are not filtered | Decide whether HTTP Request stays; cover it in CI |
 | The list is applied at start-up | Between the registry change and the restart, the instance lags behind | `--check` in CI and the `source-ref` annotation on the ConfigMap |
-| The ConfigMap is not secret | Anyone with read access to the namespace sees the list | It is not sensitive; put nothing else in it |
+| The ConfigMap is not secret | Anyone with read access to the project sees the list | It is not sensitive; put nothing else in it |
 
 ---
 
@@ -481,12 +511,16 @@ Kubernetes cannot restrict `create` by name, so an administrator creates the Con
 3. [n8n — Source code: `nodes.config.ts`](https://github.com/n8n-io/n8n/blob/master/packages/%40n8n/config/src/configs/nodes.config.ts)
 4. [n8n — Source code: `directory-loader.ts`](https://github.com/n8n-io/n8n/blob/master/packages/core/src/nodes-loader/directory-loader.ts)
 5. [n8n — CLI: exporting workflows](https://docs.n8n.io/deploy/host-n8n/configure-n8n/use-the-command-line)
-6. [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
-7. [Kubernetes — Define environment variables from a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
-8. [Kubernetes — `kubectl rollout restart`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/)
-9. [Kubernetes — RBAC](https://kubernetes.io/docs/reference/access-authn-authz/rbac/)
-10. [Helm — `helm template`](https://helm.sh/docs/helm/helm_template/) and [`helm rollback`](https://helm.sh/docs/helm/helm_rollback/)
-11. [GitLab — `git push` options for merge requests](https://docs.gitlab.com/topics/git/commit/)
-12. [GitLab — `when: manual` and `resource_group`](https://docs.gitlab.com/ci/yaml/)
+6. [OpenShift 4.18 — Deployments (and deprecated DeploymentConfigs)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/building_applications/deployments)
+7. [OpenShift 4.18 — Security context constraints (SCC)](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/authentication_and_authorization/managing-pod-security-policies)
+8. [OpenShift 4.18 — Service accounts and their tokens](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/authentication_and_authorization/understanding-and-creating-service-accounts)
+9. [OpenShift 4.18 — RBAC](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/authentication_and_authorization/using-rbac)
+10. [OpenShift 4.18 — The `oc` CLI](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/cli_tools/openshift-cli-oc)
+11. [Kubernetes — ConfigMaps](https://kubernetes.io/docs/concepts/configuration/configmap/)
+12. [Kubernetes — Define environment variables from a ConfigMap](https://kubernetes.io/docs/tasks/configure-pod-container/configure-pod-configmap/)
+13. [Kubernetes — `kubectl rollout restart`](https://kubernetes.io/docs/reference/kubectl/generated/kubectl_rollout/kubectl_rollout_restart/)
+14. [Helm — `helm template`](https://helm.sh/docs/helm/helm_template/) and [`helm rollback`](https://helm.sh/docs/helm/helm_rollback/)
+15. [GitLab — `git push` options for merge requests](https://docs.gitlab.com/topics/git/commit/)
+16. [GitLab — `when: manual` and `resource_group`](https://docs.gitlab.com/ci/yaml/)
 
 n8n behaviour can differ between versions: check it on yours with step 7.
