@@ -1,7 +1,7 @@
 PROJECT OTTER - TEAM B HANDBOOK (FICTIONAL TEST DOCUMENT)
 
 This document is fictional. It exists only to test document ingestion and retrieval
-in the AgentHub validation environment. It contains no company information.
+with n8n and pgvector. Names, places and numbers are made up.
 
 1. Purpose of Project Otter
 Project Otter is an imaginary service desk that answers questions about a fictional

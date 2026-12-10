@@ -1,5 +1,5 @@
 {
-  "name": "AgentHub VAL demo 02 - RAG chat",
+  "name": "pgvector demo 02 - RAG chat",
   "nodes": [
     {
       "parameters": {
@@ -17,7 +17,7 @@
     {
       "parameters": {
         "options": {
-          "systemMessage": "You answer questions about the documents in the AgentHub demo knowledge base.\nAlways call the knowledge_base tool first. Answer only from what the tool returns.\nAfter the answer, list the source_file and owner of every chunk you used.\nIf the tool returns nothing relevant, say: \"I could not find this in the knowledge base.\" Do not guess.",
+          "systemMessage": "You answer questions about the documents in the demo knowledge base.\nAlways call the knowledge_base tool first. Answer only from what the tool returns.\nAfter the answer, list the source_file and owner of every chunk you used.\nIf the tool returns nothing relevant, say: \"I could not find this in the knowledge base.\" Do not guess.",
           "returnIntermediateSteps": true
         }
       },
@@ -42,7 +42,7 @@
         }
       },
       "id": "499d6a25-df71-4a98-8e3a-c0a5a7a7a053",
-      "name": "Chat model (LLM gateway)",
+      "name": "Chat model (OpenAI-compatible)",
       "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
       "typeVersion": 1.3,
       "position": [
@@ -66,7 +66,7 @@
     {
       "parameters": {
         "mode": "retrieve-as-tool",
-        "toolDescription": "Search the AgentHub demo knowledge base. Input: a short search query in natural language. Returns the most similar document chunks with their metadata.",
+        "toolDescription": "Search the demo knowledge base. Input: a short search query in natural language. Returns the most similar document chunks with their metadata.",
         "tableName": "demo_rag_vectors",
         "topK": 4,
         "includeDocumentMetadata": true,
@@ -87,7 +87,7 @@
         "options": {}
       },
       "id": "4cc099ef-c749-4f27-b5e5-d3730082c706",
-      "name": "Embeddings (LLM gateway)",
+      "name": "Embeddings (OpenAI-compatible)",
       "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
       "typeVersion": 1.2,
       "position": [
@@ -123,7 +123,7 @@
         ]
       ]
     },
-    "Chat model (LLM gateway)": {
+    "Chat model (OpenAI-compatible)": {
       "ai_languageModel": [
         [
           {
@@ -156,7 +156,7 @@
         ]
       ]
     },
-    "Embeddings (LLM gateway)": {
+    "Embeddings (OpenAI-compatible)": {
       "ai_embedding": [
         [
           {

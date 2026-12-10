@@ -1,11 +1,11 @@
 {
-  "name": "AgentHub VAL demo 01 - Ingest a document",
+  "name": "pgvector demo 01 - Ingest a document",
   "nodes": [
     {
       "parameters": {
         "authentication": "n8nUserAuth",
-        "formTitle": "AgentHub VAL demo - add a document to the knowledge base",
-        "formDescription": "The document is split into chunks, embedded through the LLM gateway and stored in PostgreSQL/pgvector.",
+        "formTitle": "pgvector demo - add a document to the knowledge base",
+        "formDescription": "The document is split into chunks, embedded with your embedding model and stored in PostgreSQL/pgvector.",
         "formFields": {
           "values": [
             {
@@ -36,7 +36,7 @@
             {
               "fieldLabel": "Demo tag",
               "fieldType": "text",
-              "placeholder": "val-demo-1",
+              "placeholder": "demo-1",
               "requiredField": true
             },
             {
@@ -80,7 +80,7 @@
         "options": {}
       },
       "id": "0879ad43-4525-4428-85f0-c4bcf4ef4222",
-      "name": "Embeddings (LLM gateway)",
+      "name": "Embeddings (OpenAI-compatible)",
       "type": "@n8n/n8n-nodes-langchain.embeddingsOpenAi",
       "typeVersion": 1.2,
       "position": [
@@ -151,7 +151,7 @@
     },
     {
       "parameters": {
-        "content": "## 01 Ingest\n1. Select the Postgres credential on *Insert into PGVector*.\n2. Select the LLM gateway credential and type the embedding model id on *Embeddings*.\n3. Execute the workflow and open the test form link.\n\nTable `demo_rag_vectors` is created by the node in the first schema of the role's search_path if it does not exist.",
+        "content": "## 01 Ingest\n1. Select the Postgres credential on *Insert into PGVector*.\n2. Select the OpenAI-compatible credential and type the embedding model id on *Embeddings*.\n3. Execute the workflow and open the test form link.\n\nTable `demo_rag_vectors` is created by the node in the first schema of the role's search_path if it does not exist.",
         "width": 520,
         "height": 240
       },
@@ -177,7 +177,7 @@
         ]
       ]
     },
-    "Embeddings (LLM gateway)": {
+    "Embeddings (OpenAI-compatible)": {
       "ai_embedding": [
         [
           {
