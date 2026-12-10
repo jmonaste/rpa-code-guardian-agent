@@ -106,7 +106,7 @@ flowchart LR
 | 3 | Access to the registry repository (`registry.toml`) | Read access; note the commit you use |
 | 4 | The deployment repository (Helm values) | Where the script and the ConfigMap will live |
 | 5 | Python 3.11 or later | Standard library only (`tomllib`) |
-| 6 | The `oc` and `helm` clients, logged in (`oc login`) | `edit` or `admin` role in the project: create a ConfigMap and restart the Deployments |
+| 6 | The `oc` client, logged in (`oc login`), and `helm`, on your machine or in the console web terminal (step 3.1) | `edit` or `admin` role in the project: create a ConfigMap and restart the Deployments |
 | 7 | The npm package name of your custom nodes | `<custom-package>`, e.g. `n8n-nodes-example` |
 
 ### 4.2 What the registry looks like
@@ -255,6 +255,81 @@ Open `rendered.yaml` and search for `NODES_INCLUDE`. It must appear **in every n
 
 Delete `rendered.yaml` when you are done.
 
+#### Step 3.1. No Helm on your machine: render from the OpenShift web terminal
+
+`helm template` does not connect to the cluster: it combines the chart with the values file and writes the result. So it does not matter where it runs. If your machine only has `oc`, use the web terminal of the OpenShift console, which already ships `helm`, and hand it the files through a temporary ConfigMap.
+
+| # | What you need | Notes |
+|---|---|---|
+| 1 | The console web terminal | Added by the *Web Terminal* operator, which the cluster administrators install. Open it with the `>_` icon in the console's top bar |
+| 2 | `oc` on your machine, logged in | To create the temporary ConfigMap. The commands in this step are the same in PowerShell and bash |
+| 3 | The chart | From a Helm repository, an OCI registry or a folder of the deployment repository |
+
+**1. On your machine, upload the files to a temporary ConfigMap.** Do it with the `valueFrom` block already added to the values file:
+
+```bash
+oc create configmap helm-render-input -n <project> --from-file=values.yaml=helm/values-<env>.yaml
+```
+
+If the chart is a folder of the repository, package it and upload it in the same ConfigMap (`tar` ships with Windows 10 and 11):
+
+```bash
+tar -czf n8n-chart.tgz -C <folder-that-contains-the-chart> <chart-folder>
+oc create configmap helm-render-input -n <project> --from-file=values.yaml=helm/values-<env>.yaml --from-file=chart.tgz=n8n-chart.tgz
+```
+
+A ConfigMap holds up to 1 MiB in total. A packaged chart is usually a few tens of KB.
+
+> **If the values file holds passwords or keys**, do not put it in a ConfigMap: anyone with read access to the project can read it. Use a Secret with the same options (`oc create secret generic helm-render-input …`) and, in the terminal, `oc extract secret/helm-render-input`.
+
+**2. In the console, open the web terminal and fetch the files.**
+
+```bash
+helm version
+mkdir -p ~/render && cd ~/render
+oc extract configmap/helm-render-input -n <project> --to=.
+ls -l
+```
+
+`oc extract` writes one file per ConfigMap key: `values.yaml` and, if you uploaded it, `chart.tgz`.
+
+**3. Render.** Use the same chart version that is deployed: `helm list -n <project>` shows it in the `CHART` column.
+
+```bash
+# Chart from a Helm repository
+helm repo add <repo> <repository-url>
+helm template n8n <repo>/<chart> --version <chart-version> -f values.yaml > rendered.yaml
+
+# Chart from an OCI registry
+helm template n8n oci://<registry>/<path>/<chart> --version <chart-version> -f values.yaml > rendered.yaml
+
+# Chart packaged in point 1
+helm template n8n ./chart.tgz -f values.yaml > rendered.yaml
+```
+
+**4. Review the result in the terminal itself.**
+
+```bash
+grep -nE '^kind:|^  name:|name: NODES_(INCLUDE|EXCLUDE)|configMapKeyRef' rendered.yaml
+```
+
+You get the kind and name of each object and, under each Deployment, the two variables. Every n8n Deployment must show `NODES_INCLUDE` and `NODES_EXCLUDE`, each followed by a `configMapKeyRef` line. To see a whole block, `grep -n -A5 'name: NODES_INCLUDE' rendered.yaml`. Read what you see with the table in step 3.
+
+**5. Clean up.**
+
+```bash
+rm -rf ~/render
+oc delete configmap helm-render-input -n <project>
+```
+
+The second command works in the web terminal or on your machine. If you will run the `helm upgrade` of step 6 from the web terminal, keep the temporary ConfigMap until then.
+
+| # | Worth knowing | Consequence |
+|---|---|---|
+| T1 | The web terminal's home folder is not kept: the terminal closes after a while without use | If it closes, repeat point 2; the files are still in the ConfigMap |
+| T2 | `helm template` does not ask the cluster for its Kubernetes version: it uses a default one | If the chart changes with the version, add `--kube-version <version>` (`oc version` shows it) |
+| T3 | The web terminal uses your console user, with your permissions | Being able to create and read ConfigMaps in the project is enough |
+
 ### Step 4. Review the workflows that would stop working
 
 Before applying a list, see which workflows use nodes that are not in it. Export the workflows from the main pod:
@@ -308,6 +383,8 @@ helm upgrade n8n <chart> -f helm/values-<env>.yaml -n <project>
 oc rollout status deployment/<n8n-main> -n <project> --timeout=10m
 oc rollout status deployment/<n8n-worker> -n <project> --timeout=10m
 ```
+
+Without Helm on your machine, run these commands in the web terminal with the files from step 3.1: `-f values.yaml` and the same chart you used to render.
 
 If the new pods do not start, the old ones keep serving if the Deployment uses `RollingUpdate` (N11). Go back with `helm rollback n8n <previous-revision> -n <project>` and find the cause with `oc describe pod <pod>`.
 
@@ -522,5 +599,6 @@ The token goes in a masked, protected CI variable, never in the repository. Some
 14. [Helm — `helm template`](https://helm.sh/docs/helm/helm_template/) and [`helm rollback`](https://helm.sh/docs/helm/helm_rollback/)
 15. [GitLab — `git push` options for merge requests](https://docs.gitlab.com/topics/git/commit/)
 16. [GitLab — `when: manual` and `resource_group`](https://docs.gitlab.com/ci/yaml/)
+17. [OpenShift 4.18 — Web terminal](https://docs.redhat.com/en/documentation/openshift_container_platform/4.18/html/web_console/web-terminal): bundled tools (`oc`, `helm`) and idle timeout
 
 n8n behaviour can differ between versions: check it on yours with step 7.
