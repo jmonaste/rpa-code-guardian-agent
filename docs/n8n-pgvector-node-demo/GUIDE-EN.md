@@ -275,6 +275,7 @@ Run `sql/03_cleanup.sql` with `<demo-tag>` = `demo-1`, or drop the demo table. D
 | `permission denied for schema public` | No `search_path` set, so the table would go to `public` | Set the role's `search_path` |
 | `must be owner of table` | Collections enabled on a table owned by another role (N3) | Turn collections off; use metadata |
 | `column does not have dimensions` | HNSW on a node-created table (N2) | Create the table as `vector(<dims>)` |
+| All-zero vectors (`norm` = 0), odd dimension, `_distance` null/NaN | The OpenAI client asks for base64 embeddings and the API (e.g. a LiteLLM gateway) returns them in a format it decodes wrongly | Embeddings → *Options* → **Encoding Format = Float** on every embeddings node; drop the table and re-ingest. Check with inspect query 3b |
 | `expected <n> dimensions, not <m>` | Different embedding model from the one that filled the table | Use the same model, or a new table |
 | `Unsupported mime type` | File type the loader cannot parse (e.g. `.md` uploaded as `application/octet-stream`) | Use `.txt`, `.pdf` or `.docx` |
 | HTTP 429 or 504 from the model API | Concurrency or long request | Lower *Embedding Batch Size*; retry |

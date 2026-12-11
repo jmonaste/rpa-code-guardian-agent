@@ -89,7 +89,9 @@
     {
       "parameters": {
         "model": "<embedding-model>",
-        "options": {}
+        "options": {
+          "encodingFormat": "float"
+        }
       },
       "id": "227f605c-7ac4-4341-8406-cd04006376a2",
       "name": "Embeddings A (OpenAI-compatible)",
@@ -103,7 +105,9 @@
     {
       "parameters": {
         "model": "<embedding-model>",
-        "options": {}
+        "options": {
+          "encodingFormat": "float"
+        }
       },
       "id": "384766d7-7dfc-44fe-998b-ccafd42245ee",
       "name": "Embeddings B (OpenAI-compatible)",

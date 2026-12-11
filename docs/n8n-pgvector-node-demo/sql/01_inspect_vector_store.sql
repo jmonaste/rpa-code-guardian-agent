@@ -36,6 +36,14 @@ FROM demo_rag_vectors
 GROUP BY 1, 2, 3, 4
 ORDER BY first_ingested;
 
+-- 3b. Sanity check of the vectors themselves. norm = 0 (all zeros) or NaN means the embeddings
+--     were decoded wrongly: set Embeddings -> Options -> Encoding Format = Float and re-ingest.
+--     Many models return normalised vectors (norm close to 1).
+SELECT vector_dims(embedding) AS dims, vector_norm(embedding) AS norm,
+       left(embedding::text, 120) AS first_values
+FROM demo_rag_vectors
+LIMIT 3;
+
 -- 4. Look at a few chunks and the full metadata the node stored.
 SELECT id, left(text, 120) AS text_start, metadata
 FROM demo_rag_vectors
