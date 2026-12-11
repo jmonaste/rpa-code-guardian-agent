@@ -84,7 +84,9 @@
     {
       "parameters": {
         "model": "<embedding-model>",
-        "options": {}
+        "options": {
+          "encodingFormat": "float"
+        }
       },
       "id": "4cc099ef-c749-4f27-b5e5-d3730082c706",
       "name": "Embeddings (OpenAI-compatible)",
