@@ -1,0 +1,37 @@
+# Throwaway pod with psql, for running SQL against a database that is only
+# reachable from inside the cluster namespace.
+#
+# Placeholders:
+#   <registry>/<project>/postgres:17   a PostgreSQL image your cluster can pull
+#                                      (only the psql client is used, no server starts)
+apiVersion: v1
+kind: Pod
+metadata:
+  name: psql-client
+  labels:
+    app: psql-client
+spec:
+  restartPolicy: Never
+  activeDeadlineSeconds: 14400        # the pod stops by itself after 4 hours
+  containers:
+    - name: psql
+      image: <registry>/<project>/postgres:17
+      command: ["sleep", "14400"]     # keep it alive; we only exec into it
+      env:
+        - name: HOME                  # writable home for .psql_history under a random UID
+          value: /tmp
+        - name: PGSSLMODE
+          value: require
+      resources:                      # some clusters reject pods without requests/limits
+        requests:
+          cpu: 50m
+          memory: 64Mi
+        limits:
+          cpu: 200m
+          memory: 128Mi
+      securityContext:                # fits OpenShift restricted-v2 / Pod Security "restricted"
+        allowPrivilegeEscalation: false
+        capabilities:
+          drop: ["ALL"]
+        seccompProfile:
+          type: RuntimeDefault
