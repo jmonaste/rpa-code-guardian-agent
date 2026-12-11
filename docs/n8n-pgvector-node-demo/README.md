@@ -16,6 +16,7 @@ Related: [n8n + pgvector access and RLS guide](../n8n-pgvector-rls-guide/) (desi
 | `workflows/01_ingest_document.json` | Upload form (with n8n login) → loader + splitter → embeddings → PGVector insert, with owner/classification metadata |
 | `workflows/02_rag_chat.json` | Chat → AI agent with PGVector as a retrieval tool |
 | `workflows/03_retrieval_probe.json` | Raw top-k search with and without a metadata filter, no LLM |
+| `sql/00_setup_project_roles.sql` | Create one DB role + one schema per project (run as the admin role) |
 | `sql/01_inspect_vector_store.sql` | What the node wrote: location, owner, column type, chunks per document, the node's own search query, plan, grants, connections |
 | `sql/02_isolation_tests.sql` | Access tests between two DB roles, with expected results |
 | `sql/03_cleanup.sql` | Remove the demo data |
