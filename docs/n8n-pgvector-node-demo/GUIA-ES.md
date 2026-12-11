@@ -100,7 +100,43 @@ flowchart LR
 | 7 | Un cliente SQL (psql, DBeaver o un nodo Postgres de n8n) | Para el SQL de inspección y de pruebas de acceso |
 | 8 | Los dos ficheros de `sample-docs/` | Ficticios; cada uno tiene una contraseña "canario" única |
 
-### 2.2 Importar los workflows
+### 2.2 Un rol y un esquema de BBDD por proyecto
+
+No hagas la demo con el dueño de la base de datos ni con ningún login de admin. Crea un rol y un esquema propios para cada proyecto de n8n con [`sql/00_setup_project_roles.sql`](sql/00_setup_project_roles.sql), ejecutado con el rol admin (necesita `CREATEROLE`). Cada rol de proyecto queda así:
+
+| Esquema | USAGE | CREATE | Por qué |
+|---|---|---|---|
+| el suyo (`demo1`) | sí | sí | El nodo crea y usa ahí su tabla (N1) |
+| `public` | sí | **no** | Da acceso al tipo `vector`, sus operadores y funciones; ahí no se puede crear nada |
+| los de otros proyectos (`demo2`) | no | no | Invisibles: esta es la frontera entre proyectos |
+
+El `search_path` es `<su esquema>, public`. Deja `public` dentro: sin él, el nodo falla con `type "vector" does not exist`.
+
+#### Por qué USAGE en `public` no es un problema
+
+La extensión se instaló en `public`, así que todo rol que use pgvector necesita USAGE ahí. USAGE en un esquema solo permite consultar los objetos que contiene (nombres, tipos, funciones). **No da acceso a los datos** de las tablas: para leer una tabla hace falta además un `SELECT` concedido sobre ella, y los roles de proyecto no tienen ninguno en `public`.
+
+Lo que importa es cómo se usa `public`:
+
+- **CREATE sigue cerrado** para los roles de proyecto (desde PostgreSQL 15, `public` ya no da CREATE a `PUBLIC` por defecto). Así ningún proyecto puede dejar tablas en un sitio compartido.
+- **No guardes datos en `public`.** Ahí solo vive la extensión.
+
+#### Endurecimiento opcional: un esquema propio para las extensiones
+
+Para sacar `public` de la ecuación, mueve la extensión a su propio esquema y cierra `public`:
+
+```sql
+CREATE SCHEMA extensions;
+ALTER EXTENSION vector SET SCHEMA extensions;   -- solo el dueño de la extensión (DBA / superusuario)
+GRANT USAGE ON SCHEMA extensions TO rag_demo1, rag_demo2;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+ALTER ROLE rag_demo1 IN DATABASE <db> SET search_path = demo1, extensions;
+ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, extensions;
+```
+
+`ALTER EXTENSION ... SET SCHEMA` solo lo puede ejecutar el dueño de la extensión, normalmente quien la instaló, no un rol admin delegado. Las columnas `vector` que ya existan siguen funcionando tras el cambio; los roles solo necesitan el esquema nuevo en su `search_path`.
+
+### 2.3 Importar los workflows
 
 Para cada fichero de `workflows/`: abre el proyecto en n8n, *Create workflow → ⋯ → Import from file* (o pega el JSON en el lienzo) y después:
 

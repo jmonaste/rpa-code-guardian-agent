@@ -23,6 +23,9 @@ GRANT USAGE, CREATE ON SCHEMA demo2 TO rag_demo2;
 
 -- 3. Each role lands in its own schema. Keep "public" after it: the vector type lives there
 --    (where the extension was installed). Without it the node fails with: type "vector" does not exist.
+--    USAGE on public is fine: it lets the role use the vector type, operators and functions, but gives
+--    no access to table data (that needs SELECT on each table). CREATE on public stays off (default
+--    since PostgreSQL 15). Keep no data in public. See GUIDE section 2.2.
 ALTER ROLE rag_demo1 IN DATABASE <db> SET search_path = demo1, public;
 ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, public;
 
@@ -39,6 +42,15 @@ SELECT r.rolname, r.rolconnlimit, s.setconfig
 FROM pg_roles r
 LEFT JOIN pg_db_role_setting s ON s.setrole = r.oid
 WHERE r.rolname LIKE 'rag_demo%';
+
+-- 7. Optional hardening (needs the extension's owner, usually the DBA): move pgvector out of public.
+--    Existing vector columns keep working; roles just need the new schema in search_path.
+-- CREATE SCHEMA extensions;
+-- ALTER EXTENSION vector SET SCHEMA extensions;
+-- GRANT USAGE ON SCHEMA extensions TO rag_demo1, rag_demo2;
+-- REVOKE ALL ON SCHEMA public FROM PUBLIC;
+-- ALTER ROLE rag_demo1 IN DATABASE <db> SET search_path = demo1, extensions;
+-- ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, extensions;
 
 -- Undo everything (only after the tests):
 -- DROP SCHEMA demo1 CASCADE; DROP SCHEMA demo2 CASCADE;
