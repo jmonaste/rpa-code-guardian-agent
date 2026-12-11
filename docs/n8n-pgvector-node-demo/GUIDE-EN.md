@@ -100,7 +100,43 @@ flowchart LR
 | 7 | A SQL client (psql, DBeaver, or an n8n Postgres node) | For the inspect and access-test SQL |
 | 8 | The two files in `sample-docs/` | Fictional; each one has a unique "canary" passphrase |
 
-### 2.2 Import the workflows
+### 2.2 One DB role and one schema per project
+
+Don't run the demo with the database owner or any admin login. Create a dedicated role and schema for each n8n project with [`sql/00_setup_project_roles.sql`](sql/00_setup_project_roles.sql), run as the admin role (it needs `CREATEROLE`). Each project role ends up with:
+
+| Schema | USAGE | CREATE | Why |
+|---|---|---|---|
+| its own (`demo1`) | yes | yes | The node creates and uses its table here (N1) |
+| `public` | yes | **no** | Gives access to the `vector` type, operators and functions; nothing can be created here |
+| other projects' schemas (`demo2`) | no | no | Invisible: this is the boundary between projects |
+
+`search_path` is `<own schema>, public`. Keep `public` in it: without it the node fails with `type "vector" does not exist`.
+
+#### Why USAGE on `public` is fine
+
+The extension was installed in `public`, so every role that uses pgvector needs USAGE there. USAGE on a schema only lets a role look up objects in it (names, types, functions). It **does not** give access to table data: reading a table still needs `SELECT` granted on that table, and project roles get none in `public`.
+
+What matters is how `public` is used:
+
+- **CREATE stays off** for project roles (`public` has no CREATE for `PUBLIC` by default since PostgreSQL 15). That stops projects from leaving tables in a shared place.
+- **Keep no data in `public`.** Only the extension lives there.
+
+#### Optional hardening: a dedicated schema for extensions
+
+To take `public` out of the picture, move the extension to its own schema and close `public`:
+
+```sql
+CREATE SCHEMA extensions;
+ALTER EXTENSION vector SET SCHEMA extensions;   -- extension owner (DBA / superuser) only
+GRANT USAGE ON SCHEMA extensions TO rag_demo1, rag_demo2;
+REVOKE ALL ON SCHEMA public FROM PUBLIC;
+ALTER ROLE rag_demo1 IN DATABASE <db> SET search_path = demo1, extensions;
+ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, extensions;
+```
+
+`ALTER EXTENSION ... SET SCHEMA` can only be run by the extension's owner, usually whoever installed it, not a delegated admin role. Existing `vector` columns keep working after the move; roles just need the new schema in their `search_path`.
+
+### 2.3 Import the workflows
 
 For each file in `workflows/`: open the project in n8n, *Create workflow → ⋯ → Import from file* (or paste the JSON into the canvas), then:
 
