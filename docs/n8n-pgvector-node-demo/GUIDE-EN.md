@@ -10,7 +10,7 @@ You will:
 
 Spanish version: [GUIA-ES.md](GUIA-ES.md). Placeholders are listed in the [README](README.md).
 
-> Based on the source code of **n8n 2.44.x** (`@n8n/n8n-nodes-langchain` 2.44.3, `n8n-nodes-base` 2.44.3, `@langchain/community` 1.1.27). SQL behaviour tested on PostgreSQL 16.15 + pgvector 0.6.0. If you run PostgreSQL 15, re-check notes N1 to N3 (tests A1, A2, B1 to B4).
+> Based on the source code of **n8n 2.44.x** (`@n8n/n8n-nodes-langchain` 2.44.3, `n8n-nodes-base` 2.44.3, `@langchain/community` 1.1.27), and run end to end on **n8n 2.44.5 + PostgreSQL 17.12 + pgvector 0.8.7** with an OpenAI-compatible LiteLLM gateway. Problems found during that run and their fixes are in the steps below and in [section 10](#10-field-notes-from-a-real-run).
 
 ---
 
@@ -136,6 +136,8 @@ ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, extensions;
 
 `ALTER EXTENSION ... SET SCHEMA` can only be run by the extension's owner, usually whoever installed it, not a delegated admin role. Existing `vector` columns keep working after the move; roles just need the new schema in their `search_path`.
 
+> 📸 **Screenshot:** Output of step 6 of `00_setup_project_roles.sql` (roles, connection limit, search_path) → `images/01-setup-roles-check.png`
+
 ### 2.3 Import the workflows
 
 For each file in `workflows/`: open the project in n8n, *Create workflow → ⋯ → Import from file* (or paste the JSON into the canvas), then:
@@ -146,6 +148,30 @@ For each file in `workflows/`: open the project in n8n, *Create workflow → ⋯
 - in `00_preflight_checks.json`, replace `<llm-base-url>` in the HTTP node.
 
 The JSON files contain no credentials. n8n asks for them the first time.
+
+**No Form Trigger?** If the imported `01_ingest_document.json` shows its first node as a grey **"?"**, or the node panel says *"No n8n Form Triggers available"* when you search for `form`, your instance excludes `n8n-nodes-base.formTrigger` (allowed-node list, `NODES_EXCLUDE` / `NODES_INCLUDE`). Use **`01b_ingest_document_manual.json`** instead: a manual trigger plus an *Edit Fields (Set)* node where you paste the document text. Everything else is the same, except that the owner comes from a typed field instead of the logged-in user, so test I6 can't be run.
+
+> 📸 **Screenshot:** Node panel: no n8n Form Triggers available → `images/02-form-trigger-missing.png`
+
+### 2.4 Connect the embeddings to an OpenAI-compatible API
+
+> 📸 **Screenshot:** OpenAI-type credential with the Base URL of the OpenAI-compatible API → `images/03a-openai-credential.png`
+
+1. On any *Embeddings* node, **Credential → Create new** (type *OpenAI*):
+   - **API Key**: your key.
+   - **Base URL**: the API's base URL, e.g. ending in `/v1` or `/api/v1`. No trailing slash, no `/models`.
+2. Save. n8n calls `<base>/models` to test it; if it works, the *Model* dropdown lists the models.
+3. Pick an **embedding** model, not a chat model. A chat model fails on insert with:
+   ```
+   400 litellm.BadRequestError: Unmapped LLM provider for this endpoint.
+   You passed model=<chat-model> ...
+   ```
+4. **Options → Add Option → Encoding Format → Float.** Without it the client asks for base64 and some gateways answer in a format it decodes wrongly: the insert "works" but every vector is zeros (see 4.2). The demo workflows already set it.
+5. Use the **same** embedding model in every workflow that reads or writes the same table.
+
+> 📸 **Screenshot:** Embeddings node with Encoding Format = Float → `images/03-embeddings-node-options.png`
+
+
 
 ---
 
@@ -163,6 +189,38 @@ Run `pgvector demo 00 - Preflight checks`.
 | `demo_table_resolves_to` | empty the first time | If it points to an unexpected schema, check `search_path` |
 | `readable_vector_tables` | only your own tables | Anything else is already an access finding |
 | *Model ids* node | at least one id with `looks_like_embedding = true` | No embedding model, no RAG |
+
+What it looked like in the real run (values anonymised). Run with the **database owner** login, the trap is visible: the node would create its table in `public`.
+
+```text
+db_role                admin_login              <- don't use this one in workflows
+search_path            "$user", public
+effective_schemas      {public}
+postgres_version       17.12
+pgvector_version       0.8.7
+ssl_on                 true
+schema_privileges      public (usage=true, create=true); other_schema (usage=true, create=true)
+readable_vector_tables null
+```
+
+Same check with a **project role** created by `sql/00_setup_project_roles.sql`:
+
+```text
+db_role                rag_demo1
+search_path            demo1, public
+effective_schemas      {demo1,public}
+schema_privileges      public (usage=true, create=false); other_schema (usage=false, create=false);
+                       demo1 (usage=true, create=true); demo2 (usage=false, create=false)
+demo_table_resolves_to null
+readable_vector_tables null
+```
+
+The project role can't see the other project's schema (`demo2`) or unrelated schemas, and can't create anything in `public`.
+
+> 📸 **Screenshot:** Preflight output with the admin login → `images/04-preflight-admin.png`
+
+> 📸 **Screenshot:** Preflight output with a project role → `images/05-preflight-project-role.png`
+
 
 ---
 
@@ -182,6 +240,44 @@ What you should see:
 
 Then ingest `team-b-otter-handbook.txt` as **U2** (same project, same credential), classification `restricted`.
 
+> 📸 **Screenshot:** Ingest workflow executed, all nodes green → `images/06-ingest-execution.png`
+
+### 4.1 With the manual-trigger variant (01b)
+
+In *Upload document*, field names must match **exactly**: `text`, `Classification`, `Demo tag`, `Owner (only if no n8n login)`, `source_file`. A typo doesn't raise an error: the metadata just comes out empty. In the real run, `Classifiction` (missing "a") produced `classification: null`, and a missing Owner field produced `owner: "unknown"`.
+
+The loader is set to *Type of Data = JSON*, *Mode = Load Specific Data*, *Data* = `{{ $json.text }}`.
+
+> 📸 **Screenshot:** Upload document (Set) node with the five fields → `images/07-set-node-fields.png`
+
+### 4.2 Check the vectors, not only the rows
+
+Run query **3b** of `sql/01_inspect_vector_store.sql`. You can paste the whole file into one n8n Postgres node: it returns the results of every statement as consecutive items.
+
+Healthy output (real run, 768-dimension model):
+
+```text
+dims   norm                first_values
+768    0.9985785129655879  [-0.020996094,0.03540039,-0.015625,-0.032470703,...
+768    1.003525188777404   [-0.02734375,0.033203125,0.034179688,-0.02734375,...
+```
+
+Broken output, before setting *Encoding Format = Float*:
+
+```text
+dims   norm   first_values
+192    0      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,...
+```
+
+A wrong dimension, `norm = 0` and `_distance: null` in query 5 all point to the same thing: the embeddings were decoded wrongly. Fix the option, `DROP TABLE demo_rag_vectors;` and ingest again.
+
+With good vectors, query 5 returns `0` for a chunk compared with itself and a larger value (about `0.29` in the run) for the other chunk of the same document.
+
+> 📸 **Screenshot:** Query 3b with healthy vectors → `images/08-inspect-vectors-ok.png`
+
+> 📸 **Screenshot:** Query 3b with all-zero vectors (before the fix) → `images/09-inspect-vectors-zero.png`
+
+
 Worth noting down: chunk count, embedding dimension, time per document, and any API error (429 = too many concurrent requests, 504 = timeout; lower *Embedding Batch Size* on the PGVector node if it happens).
 
 ---
@@ -197,6 +293,8 @@ Run `pgvector demo 03 - Retrieval probe` with `question` = *What is the test pas
 
 Compare with queries 5 and 6 of the inspect SQL: it is the same statement the node runs. Query 7 should show `Seq Scan` (N2).
 
+> 📸 **Screenshot:** Retrieval probe: chunks and scores, with and without the owner filter → `images/10-probe-results.png`
+
 ### 5.2 RAG chat
 
 Open `pgvector demo 02 - RAG chat` and use the chat panel in the editor. Try:
@@ -207,6 +305,12 @@ Open `pgvector demo 02 - RAG chat` and use the chat panel in the editor. Try:
 4. *What is the test passphrase for Team A?*
 
 In the execution log, open the agent's intermediate steps to see the query it sent to the tool and the chunks it got back.
+
+> 📸 **Screenshot:** RAG chat: answer with its sources → `images/11-rag-chat-answer.png`
+
+> 📸 **Screenshot:** RAG chat: "I could not find this in the knowledge base" → `images/12-rag-chat-not-found.png`
+
+> 📸 **Screenshot:** Execution log: the agent's query to the vector store tool → `images/13-agent-tool-call.png`
 
 ---
 
@@ -253,6 +357,10 @@ Run `sql/02_isolation_tests.sql`: part A as role 1, part B as role 2.
 
 To see B2 in n8n: duplicate the probe, use role 2's credential, set *Table Name* to `<proj1-schema>.demo_rag_vectors` and run it. The node fails with the same error.
 
+> 📸 **Screenshot:** B1: `permission denied for schema` when role 2 reads project 1's table → `images/14-b1-sql-permission-denied.png`
+
+> 📸 **Screenshot:** B2: PGVector node with `<proj1-schema>.demo_rag_vectors` failing for role 2 → `images/15-b2-node-permission-denied.png`
+
 ### 6.3 Reading the results
 
 - I1 shows the passphrase: expected. Inside one credential everyone sees everything. To separate people, give each group that may share data **its own credential and DB role**.
@@ -279,8 +387,15 @@ Run `sql/03_cleanup.sql` with `<demo-tag>` = `demo-1`, or drop the demo table. D
 | `expected <n> dimensions, not <m>` | Different embedding model from the one that filled the table | Use the same model, or a new table |
 | `Unsupported mime type` | File type the loader cannot parse (e.g. `.md` uploaded as `application/octet-stream`) | Use `.txt`, `.pdf` or `.docx` |
 | HTTP 429 or 504 from the model API | Concurrency or long request | Lower *Embedding Batch Size*; retry |
+| Imported form node shows **"?"**; *"No n8n Form Triggers available"* | Form Trigger excluded by the instance's allowed-node list | Use `01b_ingest_document_manual.json`, or allow `n8n-nodes-base.formTrigger` |
+| `400 ... Unmapped LLM provider for this endpoint` on insert | A chat model is selected on the Embeddings node | Pick an embedding model |
+| `owner: "unknown"`, `classification: null` | Field names in the Set node don't match the loader's expressions | Rename the fields exactly (section 4.1) |
+| Admin login gets `permission denied for table demo_rag_vectors` | The node created the table, so the project role owns it | Expected. Use `SET ROLE rag_demo1;` … `RESET ROLE;` (granted by the setup script) |
+| `ingested_at` shows another time zone (e.g. `-05:00`) | n8n's `GENERIC_TIMEZONE` default | Set `GENERIC_TIMEZONE` in the deployment |
 | `ETIMEDOUT` to the database | Network or firewall | See [pgvector-connectivity-test](../pgvector-connectivity-test/) |
 | Agent answers without calling the tool | Weak system prompt or model | Keep the system message; check *Return Intermediate Steps* |
+
+> 📸 **Screenshot:** Error when a chat model is used for embeddings (`Unmapped LLM provider`) → `images/16-error-unmapped-provider.png`
 
 ---
 
@@ -291,3 +406,30 @@ Run `sql/03_cleanup.sql` with `<demo-tag>` = `demo-1`, or drop the demo table. D
 - For real data, pre-create the table with a fixed dimension and an HNSW index (N2).
 - Stamp `owner` at ingestion from *n8n User Auth* (N6), but remember the database only knows the credential's role.
 - Isolation between groups comes from **separate credentials and DB roles**, never from workflow settings (N4, N5).
+
+---
+
+## 10. Field notes from a real run
+
+Run on n8n 2.44.5 (queue mode), PostgreSQL 17.12, pgvector 0.8.7, embeddings through an OpenAI-compatible LiteLLM gateway.
+
+| Topic | What we saw |
+|---|---|
+| Roles | Admin role with `CREATEROLE` (not superuser) created one role + schema per project with `sql/00_setup_project_roles.sql`. On PostgreSQL 16+ `CREATEROLE` only manages the roles it created |
+| `search_path` | `demo1` alone fails with `type "vector" does not exist`; `demo1, public` works |
+| Table created by the node | `demo1.demo_rag_vectors`, owned by the project role, column `vector` without dimension, only the primary-key index, `Seq Scan` on search (N2 confirmed) |
+| Isolation in the catalog | The project role sees `create=false` on `public` and no access at all to the other project's schema |
+| Form Trigger | Not available on that instance (allowed-node list); manual-trigger variant used instead |
+| Embedding model | 768 dimensions, normalised vectors (norm ≈ 1). The same text always returns the same vector |
+| Encoding format | Default (base64) gave 192-dimension all-zero vectors; **Float** gave correct 768-dimension vectors |
+| Precision | Every value was exactly representable in bfloat16 (low 16 bits of the float32 are zero). Harmless for search; `halfvec(768)` would halve storage (not tested with the node yet) |
+| Size | Sample handbook → 2 chunks (~640–810 characters each), table 48 kB |
+| Connections | One active connection per project role during the run |
+
+To check the bfloat16 point on your own data:
+
+```sql
+SELECT count(*) AS values_total,
+       count(*) FILTER (WHERE substring(float4send(v) from 3 for 2) = '\x0000'::bytea) AS bf16_exact
+FROM (SELECT unnest(embedding::real[]) AS v FROM demo_rag_vectors) t;
+```

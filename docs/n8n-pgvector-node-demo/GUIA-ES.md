@@ -10,7 +10,7 @@ Vas a:
 
 Versión en inglés: [GUIDE-EN.md](GUIDE-EN.md). Los marcadores `<...>` están en el [README](README.md).
 
-> Basado en el código fuente de **n8n 2.44.x** (`@n8n/n8n-nodes-langchain` 2.44.3, `n8n-nodes-base` 2.44.3, `@langchain/community` 1.1.27). El SQL se probó en PostgreSQL 16.15 + pgvector 0.6.0. Si usas PostgreSQL 15, vuelve a comprobar las notas N1 a N3 (pruebas A1, A2 y B1 a B4).
+> Basado en el código fuente de **n8n 2.44.x** (`@n8n/n8n-nodes-langchain` 2.44.3, `n8n-nodes-base` 2.44.3, `@langchain/community` 1.1.27) y ejecutado de principio a fin en **n8n 2.44.5 + PostgreSQL 17.12 + pgvector 0.8.7**, con un gateway LiteLLM compatible con OpenAI. Los problemas encontrados y cómo se resolvieron están en los pasos y en la [sección 10](#10-notas-de-una-ejecución-real).
 
 ---
 
@@ -136,6 +136,8 @@ ALTER ROLE rag_demo2 IN DATABASE <db> SET search_path = demo2, extensions;
 
 `ALTER EXTENSION ... SET SCHEMA` solo lo puede ejecutar el dueño de la extensión, normalmente quien la instaló, no un rol admin delegado. Las columnas `vector` que ya existan siguen funcionando tras el cambio; los roles solo necesitan el esquema nuevo en su `search_path`.
 
+> 📸 **Captura:** Salida del paso 6 de `00_setup_project_roles.sql` (roles, límite de conexiones, search_path) → `images/01-setup-roles-check.png`
+
 ### 2.3 Importar los workflows
 
 Para cada fichero de `workflows/`: abre el proyecto en n8n, *Create workflow → ⋯ → Import from file* (o pega el JSON en el lienzo) y después:
@@ -146,6 +148,30 @@ Para cada fichero de `workflows/`: abre el proyecto en n8n, *Create workflow →
 - en `00_preflight_checks.json`, sustituye `<llm-base-url>` en el nodo HTTP.
 
 Los JSON no llevan credenciales; n8n las pide la primera vez.
+
+**¿No hay Form Trigger?** Si al importar `01_ingest_document.json` el primer nodo sale gris con un **"?"**, o al buscar `form` el panel dice *"No n8n Form Triggers available"*, tu instancia excluye `n8n-nodes-base.formTrigger` (lista de nodos permitidos, `NODES_EXCLUDE` / `NODES_INCLUDE`). Usa **`01b_ingest_document_manual.json`**: un trigger manual y un nodo *Edit Fields (Set)* donde pegas el texto del documento. Todo lo demás es igual, salvo que el owner sale de un campo escrito a mano y no del usuario logado, así que la prueba I6 no se puede hacer.
+
+> 📸 **Captura:** Panel de nodos: no hay Form Triggers → `images/02-form-trigger-missing.png`
+
+### 2.4 Conectar los embeddings a una API compatible con OpenAI
+
+> 📸 **Captura:** Credencial de tipo OpenAI con la Base URL de la API compatible → `images/03a-openai-credential.png`
+
+1. En cualquier nodo *Embeddings*, **Credential → Create new** (tipo *OpenAI*):
+   - **API Key**: tu clave.
+   - **Base URL**: la URL base de la API, por ejemplo terminada en `/v1` o `/api/v1`. Sin barra final y sin `/models`.
+2. Guarda. n8n llama a `<base>/models` para probarla; si funciona, el desplegable *Model* lista los modelos.
+3. Elige un modelo de **embeddings**, no uno de chat. Con un modelo de chat la inserción falla con:
+   ```
+   400 litellm.BadRequestError: Unmapped LLM provider for this endpoint.
+   You passed model=<chat-model> ...
+   ```
+4. **Options → Add Option → Encoding Format → Float.** Sin esto, el cliente pide base64 y algunos gateways responden en un formato que decodifica mal: la inserción "funciona" pero todos los vectores son ceros (ver 4.2). Los workflows de la demo ya lo traen.
+5. Usa el **mismo** modelo de embeddings en todos los workflows que lean o escriban la misma tabla.
+
+> 📸 **Captura:** Nodo Embeddings con Encoding Format = Float → `images/03-embeddings-node-options.png`
+
+
 
 ---
 
@@ -163,6 +189,38 @@ Ejecuta `pgvector demo 00 - Preflight checks`.
 | `demo_table_resolves_to` | vacío la primera vez | Si apunta a un esquema inesperado, revisa el `search_path` |
 | `readable_vector_tables` | solo tus tablas | Cualquier otra cosa ya es un hallazgo de acceso |
 | Nodo *Model ids* | al menos un id con `looks_like_embedding = true` | Sin modelo de embeddings no hay RAG |
+
+Así salió en la ejecución real (valores anonimizados). Con el login **dueño de la base de datos** se ve la trampa: el nodo crearía su tabla en `public`.
+
+```text
+db_role                admin_login              <- no usar este en los workflows
+search_path            "$user", public
+effective_schemas      {public}
+postgres_version       17.12
+pgvector_version       0.8.7
+ssl_on                 true
+schema_privileges      public (usage=true, create=true); other_schema (usage=true, create=true)
+readable_vector_tables null
+```
+
+La misma comprobación con un **rol de proyecto** creado con `sql/00_setup_project_roles.sql`:
+
+```text
+db_role                rag_demo1
+search_path            demo1, public
+effective_schemas      {demo1,public}
+schema_privileges      public (usage=true, create=false); other_schema (usage=false, create=false);
+                       demo1 (usage=true, create=true); demo2 (usage=false, create=false)
+demo_table_resolves_to null
+readable_vector_tables null
+```
+
+El rol de proyecto no ve el esquema del otro proyecto (`demo2`) ni esquemas ajenos, y no puede crear nada en `public`.
+
+> 📸 **Captura:** Preflight con el login admin → `images/04-preflight-admin.png`
+
+> 📸 **Captura:** Preflight con un rol de proyecto → `images/05-preflight-project-role.png`
+
 
 ---
 
@@ -182,6 +240,44 @@ Qué deberías ver:
 
 Después ingesta `team-b-otter-handbook.txt` como **U2** (mismo proyecto, misma credencial), con clasificación `restricted`.
 
+> 📸 **Captura:** Workflow de ingesta ejecutado, todo en verde → `images/06-ingest-execution.png`
+
+### 4.1 Con la variante de trigger manual (01b)
+
+En *Upload document*, los nombres de los campos tienen que coincidir **exactamente**: `text`, `Classification`, `Demo tag`, `Owner (only if no n8n login)`, `source_file`. Una errata no da error: simplemente la metadata sale vacía. En la ejecución real, `Classifiction` (sin la "a") dio `classification: null`, y la falta del campo Owner dio `owner: "unknown"`.
+
+El loader va con *Type of Data = JSON*, *Mode = Load Specific Data* y *Data* = `{{ $json.text }}`.
+
+> 📸 **Captura:** Nodo Upload document (Set) con los cinco campos → `images/07-set-node-fields.png`
+
+### 4.2 Revisa los vectores, no solo las filas
+
+Ejecuta la consulta **3b** de `sql/01_inspect_vector_store.sql`. Puedes pegar el fichero entero en un único nodo Postgres de n8n: devuelve los resultados de todas las sentencias como items seguidos.
+
+Salida sana (ejecución real, modelo de 768 dimensiones):
+
+```text
+dims   norm                first_values
+768    0.9985785129655879  [-0.020996094,0.03540039,-0.015625,-0.032470703,...
+768    1.003525188777404   [-0.02734375,0.033203125,0.034179688,-0.02734375,...
+```
+
+Salida rota, antes de poner *Encoding Format = Float*:
+
+```text
+dims   norm   first_values
+192    0      [0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,...
+```
+
+Una dimensión rara, `norm = 0` y `_distance: null` en la consulta 5 apuntan a lo mismo: los embeddings se decodificaron mal. Corrige la opción, `DROP TABLE demo_rag_vectors;` y vuelve a ingestar.
+
+Con vectores buenos, la consulta 5 devuelve `0` para un fragmento comparado consigo mismo y un valor mayor (unos `0,29` en la ejecución) para el otro fragmento del mismo documento.
+
+> 📸 **Captura:** Consulta 3b con vectores sanos → `images/08-inspect-vectors-ok.png`
+
+> 📸 **Captura:** Consulta 3b con vectores a cero (antes del arreglo) → `images/09-inspect-vectors-zero.png`
+
+
 Merece la pena apuntar: número de fragmentos, dimensión del embedding, tiempo por documento y cualquier error de la API (429 = demasiadas peticiones a la vez, 504 = timeout; si pasa, baja *Embedding Batch Size* en el nodo PGVector).
 
 ---
@@ -197,6 +293,8 @@ Ejecuta `pgvector demo 03 - Retrieval probe` con `question` = *What is the test 
 
 Compáralo con las consultas 5 y 6 del SQL de inspección: es la misma sentencia que ejecuta el nodo. La consulta 7 debería mostrar `Seq Scan` (N2).
 
+> 📸 **Captura:** Retrieval probe: fragmentos y puntuaciones, con y sin filtro de owner → `images/10-probe-results.png`
+
 ### 5.2 Chat RAG
 
 Abre `pgvector demo 02 - RAG chat` y usa el panel de chat del editor. Prueba (en inglés o en español):
@@ -207,6 +305,12 @@ Abre `pgvector demo 02 - RAG chat` y usa el panel de chat del editor. Prueba (en
 4. *What is the test passphrase for Team A?*
 
 En el log de la ejecución, abre los pasos intermedios del agente para ver la consulta que mandó a la herramienta y los fragmentos que recibió.
+
+> 📸 **Captura:** Chat RAG: respuesta con sus fuentes → `images/11-rag-chat-answer.png`
+
+> 📸 **Captura:** Chat RAG: "I could not find this in the knowledge base" → `images/12-rag-chat-not-found.png`
+
+> 📸 **Captura:** Log de ejecución: la consulta del agente a la herramienta → `images/13-agent-tool-call.png`
 
 ---
 
@@ -253,6 +357,10 @@ Ejecuta `sql/02_isolation_tests.sql`: la parte A como rol 1 y la parte B como ro
 
 Para ver B2 dentro de n8n: duplica el probe, usa la credencial del rol 2, pon *Table Name* = `<proj1-schema>.demo_rag_vectors` y ejecútalo. El nodo falla con el mismo error.
 
+> 📸 **Captura:** B1: `permission denied for schema` cuando el rol 2 lee la tabla del proyecto 1 → `images/14-b1-sql-permission-denied.png`
+
+> 📸 **Captura:** B2: nodo PGVector con `<proj1-schema>.demo_rag_vectors` fallando con el rol 2 → `images/15-b2-node-permission-denied.png`
+
 ### 6.3 Cómo leer los resultados
 
 - Si en I1 sale la contraseña: es lo esperado. Dentro de una credencial, todos ven todo. Para separar personas, da a cada grupo que pueda compartir datos **su propia credencial y su propio rol de BBDD**.
@@ -279,8 +387,15 @@ Ejecuta `sql/03_cleanup.sql` con `<demo-tag>` = `demo-1`, o borra la tabla de la
 | `expected <n> dimensions, not <m>` | Otro modelo de embeddings distinto del que llenó la tabla | Usar el mismo modelo, o una tabla nueva |
 | `Unsupported mime type` | Tipo de fichero que el loader no sabe leer (p. ej. un `.md` subido como `application/octet-stream`) | Usar `.txt`, `.pdf` o `.docx` |
 | HTTP 429 o 504 de la API del modelo | Concurrencia o petición larga | Bajar *Embedding Batch Size*; reintentar |
+| El nodo de formulario importado sale con **"?"**; *"No n8n Form Triggers available"* | Form Trigger excluido en la lista de nodos permitidos | Usar `01b_ingest_document_manual.json`, o permitir `n8n-nodes-base.formTrigger` |
+| `400 ... Unmapped LLM provider for this endpoint` al insertar | Hay un modelo de chat en el nodo Embeddings | Elegir un modelo de embeddings |
+| `owner: "unknown"`, `classification: null` | Los nombres de los campos del Set no coinciden con las expresiones del loader | Renombrar los campos exactamente (sección 4.1) |
+| El login admin recibe `permission denied for table demo_rag_vectors` | La tabla la creó el nodo, así que es del rol de proyecto | Es lo esperado. Usa `SET ROLE rag_demo1;` … `RESET ROLE;` (lo concede el script de setup) |
+| `ingested_at` sale en otra zona horaria (p. ej. `-05:00`) | Valor por defecto de `GENERIC_TIMEZONE` en n8n | Fijar `GENERIC_TIMEZONE` en el despliegue |
 | `ETIMEDOUT` hacia la BBDD | Red o firewall | Ver [pgvector-connectivity-test](../pgvector-connectivity-test/) |
 | El agente responde sin llamar a la herramienta | Prompt de sistema o modelo flojo | Mantener el mensaje de sistema; activar *Return Intermediate Steps* |
+
+> 📸 **Captura:** Error al usar un modelo de chat para embeddings (`Unmapped LLM provider`) → `images/16-error-unmapped-provider.png`
 
 ---
 
@@ -291,3 +406,30 @@ Ejecuta `sql/03_cleanup.sql` con `<demo-tag>` = `demo-1`, o borra la tabla de la
 - Con datos reales, crea la tabla antes con dimensión fija e índice HNSW (N2).
 - Marca el `owner` en la ingesta con *n8n User Auth* (N6), pero recuerda que la BBDD solo conoce el rol de la credencial.
 - El aislamiento entre grupos sale de **credenciales y roles de BBDD separados**, nunca de la configuración del workflow (N4, N5).
+
+---
+
+## 10. Notas de una ejecución real
+
+Ejecutado en n8n 2.44.5 (queue mode), PostgreSQL 17.12, pgvector 0.8.7, con embeddings a través de un gateway LiteLLM compatible con OpenAI.
+
+| Tema | Qué vimos |
+|---|---|
+| Roles | Un rol admin con `CREATEROLE` (no superusuario) creó un rol y un esquema por proyecto con `sql/00_setup_project_roles.sql`. Desde PostgreSQL 16, `CREATEROLE` solo gestiona los roles que él mismo creó |
+| `search_path` | Solo `demo1` falla con `type "vector" does not exist`; `demo1, public` funciona |
+| Tabla creada por el nodo | `demo1.demo_rag_vectors`, del rol de proyecto, columna `vector` sin dimensión, solo el índice de la clave primaria y `Seq Scan` al buscar (N2 confirmado) |
+| Aislamiento en el catálogo | El rol de proyecto ve `create=false` en `public` y ningún acceso al esquema del otro proyecto |
+| Form Trigger | No disponible en esa instancia (lista de nodos permitidos); se usó la variante con trigger manual |
+| Modelo de embeddings | 768 dimensiones, vectores normalizados (norma ≈ 1). El mismo texto devuelve siempre el mismo vector |
+| Formato | Por defecto (base64) dio vectores de 192 dimensiones a cero; con **Float**, vectores correctos de 768 |
+| Precisión | Todos los valores eran exactamente representables en bfloat16 (los 16 bits bajos del float32 a cero). No afecta a la búsqueda; `halfvec(768)` reduciría el almacenamiento a la mitad (aún no probado con el nodo) |
+| Tamaño | Manual de ejemplo → 2 fragmentos (~640–810 caracteres cada uno), tabla de 48 kB |
+| Conexiones | Una conexión activa por rol de proyecto durante la prueba |
+
+Para comprobar lo de bfloat16 con tus datos:
+
+```sql
+SELECT count(*) AS values_total,
+       count(*) FILTER (WHERE substring(float4send(v) from 3 for 2) = '\x0000'::bytea) AS bf16_exact
+FROM (SELECT unnest(embedding::real[]) AS v FROM demo_rag_vectors) t;
+```
