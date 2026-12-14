@@ -55,7 +55,7 @@ oc apply -f n8n-gzip-bc.yaml
 oc start-build n8n-gzip --from-dir="<build-folder>"
 ```
 
-Follow the logs in the web console. The build copies the whole image (around 1 GB uncompressed); if the namespace quota rejects it, lower the `ephemeral-storage` values in the BuildConfig.
+Follow the logs in the web console. The build copies the whole image (around 1 GB uncompressed) and needs more than 8 GiB of ephemeral storage: with an 8Gi limit the build pod was evicted ("the container could not be located when the pod was terminated"). The BuildConfig uses 10Gi requested / 20Gi limit; check the namespace quota with `oc describe quota` and adjust if needed.
 
 ## 3. Check that no zstd layer is left
 

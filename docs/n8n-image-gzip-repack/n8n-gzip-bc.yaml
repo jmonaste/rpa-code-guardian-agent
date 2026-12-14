@@ -23,11 +23,11 @@ spec:
     requests:
       cpu: 500m
       memory: 1Gi
-      ephemeral-storage: 4Gi     # adjust to the namespace quota if the build is rejected
+      ephemeral-storage: 10Gi    # the build needs >8Gi (copies the whole image); adjust to the namespace quota
     limits:
       cpu: "1"
       memory: 2Gi
-      ephemeral-storage: 8Gi
+      ephemeral-storage: 20Gi    # with 8Gi the build pod was evicted (ephemeral storage exceeded)
   source:
     type: Binary
   strategy:
