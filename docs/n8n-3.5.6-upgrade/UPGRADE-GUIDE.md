@@ -19,6 +19,8 @@ Step-by-step upgrade of a queue-mode n8n deployment (main + workers, external Po
 | `<registry>` | Registry host and project of the environment, without the image name |
 | `<release>` | Helm release name (see `helm list`) |
 | `<revision>` | Helm revision before the upgrade (step 10) |
+| `<push-secret>`, `<pypi-secret>`, `<ca-configmap>`, `<ca-file>`, `<trusted-ca-configmap>`, `<source-namespace>` | Build prerequisites (step 2.1) |
+| `<build-name>` | Build name from `oc get builds` |
 
 Repository layout assumed: Layer 2 image builds in `images/n8n` and `images/task-runner`, official chart in `charts/n8n`, environment files in `environments/<env>/` (`values.yaml`, `n8n-task-runner.json`).
 
@@ -47,19 +49,73 @@ The base images in the registry are the official ones (n8n repacked with gzip la
 
 ### 2. Build from the web terminal
 
-A binary build uploads the folder from the machine that runs `oc start-build`. From the laptop the upload goes through the corporate proxy and can be cut (`Unable to connect to the server: EOF`, build stuck in `Pending`). The web terminal runs inside the cluster, so the folder goes there in a ConfigMap and the build starts from there.
+#### 2.1 Namespace prerequisites
 
-Apply the BuildConfigs (laptop):
+The BuildConfigs reference Secrets and ConfigMaps that must exist **in the namespace where the build runs**. If one is missing, the build stays in `Pending` (for example `Pending (MissingPushSecret)`), and `oc start-build --follow` ends with `timed out waiting for the condition` or `Unable to connect to the server: EOF`.
+
+List what each BuildConfig expects (web terminal):
+
+```
+oc get bc n8n-custom-build -o yaml | grep -iE "secret|configmap"
+oc get bc n8n-task-runner-build -o yaml | grep -iE "secret|configmap"
+```
+
+List what the namespace has:
+
+```
+oc get secrets --field-selector type=kubernetes.io/dockerconfigjson
+oc get sa default -o jsonpath='{.imagePullSecrets[*].name}'; echo
+oc get configmaps
+```
+
+| Object | Used by | Content |
+|---|---|---|
+| `<push-secret>` | both builds (`pullSecret`, `pushSecret`) | Registry credentials with **push** rights on the environment's project. A pull-only robot account makes the build fail at the end, at the push, with `unauthorized` |
+| `<pypi-secret>` | runner build | `pip.conf` pointing to the Artifactory PyPI remote, with credentials |
+| `<ca-configmap>` | runner build | The corporate CA file (`<ca-file>`), so the build trusts Artifactory |
+
+The file names inside `<pypi-secret>` and `<ca-configmap>` must match the `--mount=type=bind,source=...` names in `images/task-runner/Dockerfile`:
+
+```
+grep mount images/task-runner/Dockerfile
+```
+
+Create the missing objects. To copy a Secret from the namespace where it already exists (`<source-namespace>`):
+
+```
+oc extract secret/<pypi-secret> -n <source-namespace> --to=. --confirm
+oc create secret generic <pypi-secret> --from-file=pip.conf
+rm pip.conf
+```
+
+`pip.conf` holds credentials: delete it as soon as the Secret exists, and never commit it. A registry Secret is copied the same way, with its `.dockerconfigjson` key and `--type=kubernetes.io/dockerconfigjson`.
+
+The CA ConfigMap can be built from the trusted bundle that OpenShift injects in the namespace (`<trusted-ca-configmap>`, labelled `config.openshift.io/inject-trusted-cabundle=true`):
+
+```
+oc get configmap <trusted-ca-configmap> -o jsonpath='{.data.ca-bundle\.crt}' > <ca-file>
+oc create configmap <ca-configmap> --from-file=<ca-file>
+rm <ca-file>
+```
+
+Point both BuildConfigs to the registry Secret:
+
+```
+oc set build-secret --push bc/n8n-custom-build <push-secret>
+oc set build-secret --pull bc/n8n-custom-build <push-secret>
+oc set build-secret --push bc/n8n-task-runner-build <push-secret>
+oc set build-secret --pull bc/n8n-task-runner-build <push-secret>
+```
+
+The BuildConfig files in the repository should name the same objects, so that the next `oc apply` does not undo this.
+
+#### 2.2 Send the build folders to the web terminal
+
+On the laptop. Use `tar`, not `git archive`, because the custom nodes package is not in Git. Each file must stay under 1,000,000 bytes (ConfigMap limit is 1 MiB):
 
 ```
 oc apply -f images/n8n/buildconfig.yaml
 oc apply -f images/task-runner/buildconfig.yaml
-oc get bc
-```
-
-Pack both build folders (laptop). Use `tar`, not `git archive`, because the custom nodes package is not in Git. Each file must stay under 1,000,000 bytes (ConfigMap limit is 1 MiB):
-
-```
 tar -czf n8n-build.tar.gz -C images/n8n .
 tar -czf runner-build.tar.gz -C images/task-runner .
 Get-Item n8n-build.tar.gz, runner-build.tar.gz | Select-Object Name, Length
@@ -67,7 +123,11 @@ oc create configmap n8n-build-ctx --from-file=n8n-build.tar.gz --from-file=runne
 Remove-Item n8n-build.tar.gz, runner-build.tar.gz
 ```
 
-Build n8n (web terminal):
+#### 2.3 Build
+
+The web terminal runs bash: use `grep`, not `Select-String`.
+
+n8n:
 
 ```
 mkdir -p /tmp/build-n8n && cd /tmp/build-n8n
@@ -77,7 +137,7 @@ ls
 oc start-build n8n-custom-build --from-dir=. --follow
 ```
 
-`ls` must show the `Dockerfile` and the custom nodes package. Then build the runner (web terminal):
+`ls` must show the `Dockerfile` and the custom nodes package. Then the runner:
 
 ```
 mkdir -p /tmp/build-runner && cd /tmp/build-runner
@@ -87,11 +147,27 @@ ls
 oc start-build n8n-task-runner-build --from-dir=. --follow
 ```
 
-If the terminal session drops, the build keeps running in the cluster. Follow it again with `oc get builds` and `oc logs -f build/<build-name>`. Do not delete a running build.
+#### 2.4 If a build does not finish
 
-If a build pod is evicted for ephemeral storage, add `resources` to its BuildConfig (requests `ephemeral-storage: 10Gi`, limits `20Gi`), apply it and start the build again.
+```
+oc get builds
+oc describe build <build-name> | grep -iE "status|reason|message|duration"
+oc logs build/<build-name> | tail -40
+oc get events --sort-by=.lastTimestamp | tail -20
+```
 
-Clean up (web terminal):
+| Symptom | Cause | Action |
+|---|---|---|
+| `Pending (MissingPushSecret)` or `Pending (MissingPullSecret)` | Registry Secret missing in the namespace | Step 2.1 |
+| `Error ... missing resources` naming a ConfigMap or Secret | Build input missing in the namespace | Step 2.1 |
+| `Pending` with `exceeded quota` or `must specify limits` in the events | No `resources` in the BuildConfig | Add requests and limits, `ephemeral-storage` included |
+| Pod `Evicted`, ephemeral storage | Build needs more disk | Requests `ephemeral-storage: 10Gi`, limits `20Gi` |
+| `unauthorized` at the push | Registry Secret without push rights | Use credentials with push rights |
+| Log stops at `npm install` or `pip`/`uv` until the timeout | No route to Artifactory, or registry not configured for the build | Check `.npmrc` / `pip.conf` and the proxy |
+
+If the session drops, the build keeps running in the cluster. Follow it again with `oc logs -f build/<build-name>`. Cancel a stuck build with `oc cancel-build <build-name>`; do not delete a running one.
+
+#### 2.5 Clean up
 
 ```
 rm -rf /tmp/build-n8n /tmp/build-runner
