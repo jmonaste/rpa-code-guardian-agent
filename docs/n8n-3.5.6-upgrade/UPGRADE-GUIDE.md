@@ -111,6 +111,8 @@ The BuildConfig files in the repository should name the same objects, so that th
 
 #### 2.2 Send the build folders to the web terminal
 
+Use a ConfigMap name that does not exist yet in the namespace (`oc get configmaps`). `oc create` fails on an existing name, and the clean-up step deletes it.
+
 On the laptop. Use `tar`, not `git archive`, because the custom nodes package is not in Git. Each file must stay under 1,000,000 bytes (ConfigMap limit is 1 MiB):
 
 ```
@@ -119,7 +121,7 @@ oc apply -f images/task-runner/buildconfig.yaml
 tar -czf n8n-build.tar.gz -C images/n8n .
 tar -czf runner-build.tar.gz -C images/task-runner .
 Get-Item n8n-build.tar.gz, runner-build.tar.gz | Select-Object Name, Length
-oc create configmap n8n-build-ctx --from-file=n8n-build.tar.gz --from-file=runner-build.tar.gz
+oc create configmap n8n-upgrade-build-ctx --from-file=n8n-build.tar.gz --from-file=runner-build.tar.gz
 Remove-Item n8n-build.tar.gz, runner-build.tar.gz
 ```
 
@@ -131,7 +133,7 @@ n8n:
 
 ```
 mkdir -p /tmp/build-n8n && cd /tmp/build-n8n
-oc extract configmap/n8n-build-ctx --keys=n8n-build.tar.gz --to=. --confirm
+oc extract configmap/n8n-upgrade-build-ctx --keys=n8n-build.tar.gz --to=. --confirm
 tar xzf n8n-build.tar.gz && rm n8n-build.tar.gz
 ls
 oc start-build n8n-custom-build --from-dir=. --follow
@@ -141,7 +143,7 @@ oc start-build n8n-custom-build --from-dir=. --follow
 
 ```
 mkdir -p /tmp/build-runner && cd /tmp/build-runner
-oc extract configmap/n8n-build-ctx --keys=runner-build.tar.gz --to=. --confirm
+oc extract configmap/n8n-upgrade-build-ctx --keys=runner-build.tar.gz --to=. --confirm
 tar xzf runner-build.tar.gz && rm runner-build.tar.gz
 ls
 oc start-build n8n-task-runner-build --from-dir=. --follow
@@ -171,7 +173,7 @@ If the session drops, the build keeps running in the cluster. Follow it again wi
 
 ```
 rm -rf /tmp/build-n8n /tmp/build-runner
-oc delete configmap n8n-build-ctx
+oc delete configmap n8n-upgrade-build-ctx
 ```
 
 ### 3. Check the images
