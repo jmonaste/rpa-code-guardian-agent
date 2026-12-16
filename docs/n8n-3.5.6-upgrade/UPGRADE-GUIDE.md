@@ -43,19 +43,60 @@ The base images in the registry are the official ones (n8n repacked with gzip la
 | `images/task-runner/Dockerfile` | `FROM <registry>/runners:3.5.6` |
 | `images/task-runner/buildconfig.yaml` | output tag `runners:3.5.6-hp2` |
 
-`images/n8n` must contain the custom nodes package that the Dockerfile copies.
+`images/n8n` must contain the custom nodes package that the Dockerfile copies (`n8n-nodes-agenthub-<version>.tgz`). It is not in Git: get it from its owner and do not commit it.
 
-### 2. Build
+### 2. Build from the web terminal
+
+A binary build uploads the folder from the machine that runs `oc start-build`. From the laptop the upload goes through the corporate proxy and can be cut (`Unable to connect to the server: EOF`, build stuck in `Pending`). The web terminal runs inside the cluster, so the folder goes there in a ConfigMap and the build starts from there.
+
+Apply the BuildConfigs (laptop):
 
 ```
-oc get bc
 oc apply -f images/n8n/buildconfig.yaml
-oc start-build n8n-custom-build --from-dir=images/n8n --follow
 oc apply -f images/task-runner/buildconfig.yaml
-oc start-build n8n-task-runner-build --from-dir=images/task-runner --follow
+oc get bc
 ```
 
-If a build pod is evicted for ephemeral storage, add `resources` to its BuildConfig (requests `ephemeral-storage: 10Gi`, limits `20Gi`) and start it again.
+Pack both build folders (laptop). Use `tar`, not `git archive`, because the custom nodes package is not in Git. Each file must stay under 1,000,000 bytes (ConfigMap limit is 1 MiB):
+
+```
+tar -czf n8n-build.tar.gz -C images/n8n .
+tar -czf runner-build.tar.gz -C images/task-runner .
+Get-Item n8n-build.tar.gz, runner-build.tar.gz | Select-Object Name, Length
+oc create configmap n8n-build-ctx --from-file=n8n-build.tar.gz --from-file=runner-build.tar.gz
+Remove-Item n8n-build.tar.gz, runner-build.tar.gz
+```
+
+Build n8n (web terminal):
+
+```
+mkdir -p /tmp/build-n8n && cd /tmp/build-n8n
+oc extract configmap/n8n-build-ctx --keys=n8n-build.tar.gz --to=. --confirm
+tar xzf n8n-build.tar.gz && rm n8n-build.tar.gz
+ls
+oc start-build n8n-custom-build --from-dir=. --follow
+```
+
+`ls` must show the `Dockerfile` and the custom nodes package. Then build the runner (web terminal):
+
+```
+mkdir -p /tmp/build-runner && cd /tmp/build-runner
+oc extract configmap/n8n-build-ctx --keys=runner-build.tar.gz --to=. --confirm
+tar xzf runner-build.tar.gz && rm runner-build.tar.gz
+ls
+oc start-build n8n-task-runner-build --from-dir=. --follow
+```
+
+If the terminal session drops, the build keeps running in the cluster. Follow it again with `oc get builds` and `oc logs -f build/<build-name>`. Do not delete a running build.
+
+If a build pod is evicted for ephemeral storage, add `resources` to its BuildConfig (requests `ephemeral-storage: 10Gi`, limits `20Gi`), apply it and start the build again.
+
+Clean up (web terminal):
+
+```
+rm -rf /tmp/build-n8n /tmp/build-runner
+oc delete configmap n8n-build-ctx
+```
 
 ### 3. Check the images
 
