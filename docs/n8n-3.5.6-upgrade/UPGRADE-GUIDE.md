@@ -2,21 +2,27 @@
 
 Step-by-step upgrade of a queue-mode n8n deployment (main + workers, external PostgreSQL and Redis) from Helm chart 1.x / n8n 2.44.5 to Helm chart 2.1.0 / n8n 3.5.6. Repeat the same steps for production once VAL is validated.
 
-Commands are for PowerShell on Windows, run from the root of the deployment repository, on the upgrade branch.
+**The upgrade is one-way.** n8n 3.x migrates the database on its first start. Going back needs the database backup from step 9, not only `helm rollback`.
 
-**The upgrade is one-way.** n8n 3.x migrates the database on its first start. Going back needs the database backup from step 7, not only `helm rollback`.
+## Where each command runs
+
+| Where | What |
+|---|---|
+| **Laptop, PowerShell** (repository root, upgrade branch) | `git`, `oc` (builds, ConfigMaps, scale, patch, logs) |
+| **OpenShift web terminal, bash** | `helm` (not available on the laptop). Files reach it through a ConfigMap (step 5) |
 
 ## Placeholders
 
 | Placeholder | Meaning |
 |---|---|
 | `<namespace>` | OpenShift namespace of the environment |
+| `<registry>` | Registry host and project of the environment, without the image name |
 | `<release>` | Helm release name (see `helm list`) |
-| `<revision>` | Helm revision before the upgrade (step 8) |
+| `<revision>` | Helm revision before the upgrade (step 10) |
 
-The repository layout assumed: official chart in `charts/n8n`, environment files in `environments/<env>/` (`values.yaml`, `n8n-task-runner.json`).
+Repository layout assumed: Layer 2 image builds in `images/n8n` and `images/task-runner`, official chart in `charts/n8n`, environment files in `environments/<env>/` (`values.yaml`, `n8n-task-runner.json`).
 
-Before starting:
+Before starting, on the laptop:
 
 ```
 oc project <namespace>
@@ -24,60 +30,111 @@ oc project <namespace>
 
 ---
 
-## Phase 1 · Prepare (no change to the environment)
+## Phase 0 · Build the Layer 2 images
 
-### 1. Check the images
+The base images in the registry are the official ones (n8n repacked with gzip layers, runners as is). The deployment needs the Layer 2 images: n8n with the custom nodes and patches, runners with the Python packages from `requirements.txt`.
 
-In the registry UI, check that both images exist in the environment's project and that the scan shows no critical vulnerabilities:
+### 1. Point the builds to the 3.5.6 base images
 
-- `n8n:3.5.6-hp2`
-- `runners:3.5.6-hp2`
+| File | Change |
+|---|---|
+| `images/n8n/Dockerfile` | `ARG BASE_IMAGE=<registry>/n8n:3.5.6-gz` |
+| `images/n8n/buildconfig.yaml` | output tag `n8n:3.5.6-hp2`; if it has a `BASE_IMAGE` build argument, set it to the same base |
+| `images/task-runner/Dockerfile` | `FROM <registry>/runners:3.5.6` |
+| `images/task-runner/buildconfig.yaml` | output tag `runners:3.5.6-hp2` |
 
-### 2. Render the chart and review it
+`images/n8n` must contain the custom nodes package that the Dockerfile copies.
+
+### 2. Build
+
+```
+oc get bc
+oc apply -f images/n8n/buildconfig.yaml
+oc start-build n8n-custom-build --from-dir=images/n8n --follow
+oc apply -f images/task-runner/buildconfig.yaml
+oc start-build n8n-task-runner-build --from-dir=images/task-runner --follow
+```
+
+If a build pod is evicted for ephemeral storage, add `resources` to its BuildConfig (requests `ephemeral-storage: 10Gi`, limits `20Gi`) and start it again.
+
+### 3. Check the images
+
+In the registry UI: `n8n:3.5.6-hp2` and `runners:3.5.6-hp2` exist and the scan shows no critical vulnerabilities. For production, request the mirroring of both images to the production project.
+
+---
+
+## Phase 1 · Prepare the deployment (no change to the environment)
+
+### 4. Commit the changes
+
+The bundle in step 5 takes the committed files, not the working tree.
+
+```
+git add images charts/n8n environments/val
+git commit -m "feat(val): n8n 3.5.6 with Helm chart 2.1.0"
+git push
+```
+
+### 5. Send the files to the web terminal
+
+On the laptop. The chart does not fit in a ConfigMap uncompressed (1 MiB limit), so the bundle is a `.tar.gz`:
+
+```
+git archive --format=tar.gz -o bundle.tar.gz HEAD charts/n8n environments/val
+oc create configmap n8n-deploy-bundle --from-file=bundle.tar.gz
+oc label configmap n8n-deploy-bundle commit=$(git rev-parse --short HEAD)
+Remove-Item bundle.tar.gz
+```
+
+In the web terminal:
+
+```
+mkdir -p /tmp/deploy && cd /tmp/deploy
+oc extract configmap/n8n-deploy-bundle --to=. --confirm
+tar xzf bundle.tar.gz
+```
+
+The bundle holds environment values. Delete the ConfigMap after the upgrade (step 19).
+
+### 6. Render the chart and review it
+
+In the web terminal:
 
 ```
 helm template n8n charts/n8n -f environments/val/values.yaml -n <namespace> > render.yaml
-Select-String render.yaml -Pattern "image:"
-Select-String render.yaml -Pattern "N8N_EDITOR_BASE_URL" -Context 0,1
-Select-String render.yaml -Pattern "ca-certs-volume"
+grep "image:" render.yaml
+grep -A1 "N8N_EDITOR_BASE_URL" render.yaml
+grep -c "ca-certs-volume" render.yaml
 ```
 
 Expected:
 
 - Every image ends in `3.5.6-hp2`.
 - The environment URL appears under `N8N_EDITOR_BASE_URL`.
-- `ca-certs-volume` appears 4 times (volume and mount in main, volume and mount in worker). The mount in the task-runner sidecar is added later, in step 15.
+- `ca-certs-volume` count is 4 (volume and mount in main, volume and mount in worker). The mount in the task-runner sidecar is added later, in step 17.
 
 If `helm template` fails, the message names the values key to change.
 
-### 3. Validate against the cluster without applying
+### 7. Validate against the cluster without applying
+
+In the web terminal:
 
 ```
 oc apply --dry-run=server -f render.yaml
-Remove-Item render.yaml
-```
-
-`render.yaml` holds environment values. Do not commit it.
-
-### 4. Commit the changes
-
-```
-git add charts/n8n environments/val
-git commit -m "feat(val): n8n 3.5.6 with Helm chart 2.1.0"
-git push
+rm render.yaml
 ```
 
 ---
 
 ## Phase 2 · Before the upgrade (environment still on 2.44.5)
 
-### 5. Run the Migration Report
+### 8. Run the Migration Report
 
 In the n8n UI, as the owner: **Settings › Migration Report**. Fix every blocking item. Note the warnings, to test them after the upgrade.
 
-### 6. Check the encryption key
+### 9. Encryption key and database backup
 
-Check that the key stored in the team's password vault matches the one in the cluster:
+Check that the key stored in the team's password vault matches the one in the cluster (laptop):
 
 ```
 $k = oc get secret n8n-core-secrets -o jsonpath='{.data.N8N_ENCRYPTION_KEY}'
@@ -86,11 +143,11 @@ $k = oc get secret n8n-core-secrets -o jsonpath='{.data.N8N_ENCRYPTION_KEY}'
 
 Do not write the key to a file. Without it, the credentials stored in the database cannot be decrypted.
 
-### 7. Back up the database
-
 Ask the database team for a backup of the n8n application database right before the upgrade window. Note the time of the backup.
 
-### 8. Note the current Helm revision
+### 10. Note the current Helm revision
+
+In the web terminal:
 
 ```
 helm list
@@ -99,7 +156,7 @@ helm history <release>
 
 Note the last revision number: it is `<revision>` for a rollback.
 
-### 9. Announce the outage
+### 11. Announce the outage
 
 Tell the environment's users when n8n will be unavailable.
 
@@ -107,17 +164,17 @@ Tell the environment's users when n8n will be unavailable.
 
 ## Phase 3 · Upgrade
 
-### 10. Update the task runner configuration
+### 12. Update the task runner configuration
 
-`environments/val/n8n-task-runner.json` must have `--no-experimental-webstorage` in the JavaScript runner `args`, before the `start.js` path. Then:
+`environments/val/n8n-task-runner.json` must have `--no-experimental-webstorage` in the JavaScript runner `args`, before the `start.js` path. On the laptop:
 
 ```
 oc create configmap n8n-runner-config --from-file=n8n-task-runner.json=environments/val/n8n-task-runner.json --dry-run=client -o yaml | oc apply -f -
 ```
 
-### 11. Stop n8n
+### 13. Stop n8n
 
-Stop all n8n pods, so that only the new version touches the database while it migrates:
+So that only the new version touches the database while it migrates (laptop):
 
 ```
 oc scale deployment n8n-main n8n-worker --replicas=0
@@ -126,15 +183,17 @@ oc get pods
 
 Wait until no `n8n-` pod is left. Redis stays up.
 
-### 12. Upgrade
+### 14. Upgrade
 
-Do not use `--reuse-values`. The upgrade sets the replicas back (1 main, workers as in values).
+In the web terminal, in `/tmp/deploy`. Do not use `--reuse-values`. The upgrade sets the replicas back (1 main, workers as in values).
 
 ```
 helm upgrade <release> charts/n8n -f environments/val/values.yaml -n <namespace>
 ```
 
-### 13. Follow the start and the database migration
+### 15. Follow the start and the database migration
+
+On the laptop:
 
 ```
 oc logs deployment/n8n-main -f
@@ -152,23 +211,23 @@ Expected: main `1/1`, each worker `2/2`.
 
 ## Phase 4 · Post-upgrade patches
 
-The official chart does not mount the corporate CA in the task-runner sidecar and does not apply `strategy` to the worker Deployment. Apply both after every `helm install` or `helm upgrade`. The two patch files are in this folder; copy them to the repository root.
+The official chart does not mount the corporate CA in the task-runner sidecar and does not apply `strategy` to the worker Deployment. Apply both after every `helm install` or `helm upgrade`. The two patch files are in this folder; copy them to the repository root. Run on the laptop.
 
-### 14. Worker rolling-update strategy
+### 16. Worker rolling-update strategy
 
 ```
 oc patch deployment n8n-worker -n <namespace> --patch-file worker-strategy-patch.json
 ```
 
-### 15. Corporate CA in the task-runner sidecar
+### 17. Corporate CA in the task-runner sidecar
 
 ```
 oc patch deployment n8n-worker -n <namespace> --type=json --patch-file runner-ca-mount-patch.json
 ```
 
-The patch adds the mount to container 1 of the worker pod, the task runner. If it fails with a duplicate `mountPath`, the mount survived the upgrade: go on to step 16.
+The patch adds the mount to container 1 of the worker pod, the task runner. If it fails with a duplicate `mountPath`, the mount survived the upgrade: go on to step 18.
 
-### 16. Check the rollout and the CA
+### 18. Check the rollout and the CA
 
 ```
 oc rollout status deployment/n8n-worker -n <namespace> --timeout=180s
@@ -177,7 +236,15 @@ oc exec -n <namespace> deployment/n8n-worker -c task-runner -- ls -l /etc/ssl/co
 
 Expected: the rollout completes and the file is listed.
 
-Until step 15 is done, Python Code nodes cannot make HTTPS calls (`REQUESTS_CA_BUNDLE` points to a file that does not exist yet). Keep steps 12 to 16 close together.
+Until step 17 is done, Python Code nodes cannot make HTTPS calls (`REQUESTS_CA_BUNDLE` points to a file that does not exist yet). Keep steps 14 to 18 close together.
+
+### 19. Clean up
+
+```
+oc delete configmap n8n-deploy-bundle
+```
+
+In the web terminal: `rm -rf /tmp/deploy`.
 
 ---
 
@@ -188,12 +255,12 @@ In the n8n UI:
 1. Log in. **Help › About** shows version 3.5.6. **Settings** shows the Enterprise licence.
 2. The custom nodes appear in the nodes panel (n8n 3 stops loading unverified community packages).
 3. A **Code node in JavaScript** runs.
-4. A **Code node in Python** makes an HTTPS call to an internal service with `requests` (checks the CA and the proxy in the runner).
+4. A **Code node in Python** imports a package from `requirements.txt` and makes an HTTPS call to an internal service with `requests` (checks the Layer 2 image, the CA and the proxy in the runner).
 5. An **HTTP Request node** calls an internal HTTPS service, for example the LLM gateway models endpoint.
 6. A **Webhook node** shows test and production URLs on the environment's host.
 7. If source control is used: pull or push works.
 8. An existing workflow runs, and its execution shows in the executions list.
-9. The warnings noted in step 5 behave as expected.
+9. The warnings noted in step 8 behave as expected.
 
 ---
 
@@ -201,14 +268,14 @@ In the n8n UI:
 
 `helm rollback` alone does not work: the database is already migrated to 3.x.
 
-1. Stop n8n:
+1. Stop n8n (laptop):
    ```
    oc scale deployment n8n-main n8n-worker --replicas=0
    ```
-2. Ask the database team to restore the backup from step 7.
-3. Return to the previous Helm revision:
+2. Ask the database team to restore the backup from step 9.
+3. Return to the previous Helm revision (web terminal):
    ```
    helm rollback <release> <revision>
    ```
-4. Restore the previous task runner configuration (the 2.44.5 file, from Git history) with the command in step 10.
-5. Apply steps 14 to 16 again.
+4. Restore the previous task runner configuration (the 2.44.5 file, from Git history) with the command in step 12.
+5. Apply steps 16 to 18 again.
