@@ -37,3 +37,21 @@ Replace each one with the value from the current 1.x file (VS Code: Ctrl+H, Repl
 - **Task runner config** (`n8n-task-runner.json`): add `--no-experimental-webstorage` to the JavaScript runner `args`, before the `start.js` path, then recreate the `n8n-runner-config` ConfigMap.
 - **Corporate CA in the runner**: the chart mounts `extraVolumes` in main and workers only, not in the task-runner sidecar. The CA path in `env.taskRunner` does not exist there unless the image provides it.
 - **Core Secret**: keep `N8N_ENCRYPTION_KEY`. `N8N_HOST`, `N8N_PORT` and `N8N_PROTOCOL` are no longer read.
+
+## Local changes to the chart (`chart-2.1.0-agenthub.patch`)
+
+The official chart 2.1.0 needs two manual `oc patch` steps after every install or upgrade. The patch moves both into the chart, so `helm upgrade` keeps them.
+
+| Change | Replaces |
+|---|---|
+| The task-runner sidecar also mounts `extraVolumeMounts` (corporate CA at `/etc/ssl/corp`) | `oc patch` adding `ca-certs-volume` to `containers/1` of `n8n-worker` |
+| The worker Deployment uses `strategy` from values, as main does | `oc patch` setting the worker `rollingUpdate` |
+
+Apply it from the repository root, after copying the official chart 2.1.0 into `charts/n8n`:
+
+```
+git apply --check docs/chart-2.1.0-agenthub.patch
+git apply docs/chart-2.1.0-agenthub.patch
+```
+
+Commit the official chart and the patch in two separate commits, so the local change stays visible in the history. Apply the patch again after every chart update. Each changed block is marked "AgentHub local change".
