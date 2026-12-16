@@ -47,11 +47,11 @@ The official chart 2.1.0 needs two manual `oc patch` steps after every install o
 | The task-runner sidecar also mounts `extraVolumeMounts` (corporate CA at `/etc/ssl/corp`) | `oc patch` adding `ca-certs-volume` to `containers/1` of `n8n-worker` |
 | The worker Deployment uses `strategy` from values, as main does | `oc patch` setting the worker `rollingUpdate` |
 
-Apply it from the repository root, after copying the official chart 2.1.0 into `charts/n8n`:
+Copy the patch file to the repository root and apply it there, after copying the official chart 2.1.0 into `charts/n8n`:
 
 ```
-git apply --check docs/chart-2.1.0-agenthub.patch
-git apply docs/chart-2.1.0-agenthub.patch
+git apply --check chart-2.1.0-agenthub.patch
+git apply chart-2.1.0-agenthub.patch
 ```
 
 Commit the official chart and the patch in two separate commits, so the local change stays visible in the history. Apply the patch again after every chart update. Each changed block is marked "AgentHub local change".
