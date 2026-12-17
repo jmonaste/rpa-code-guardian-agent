@@ -1,0 +1,141 @@
+{
+  "name": "Stop execution test - long run",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Stop a running execution\n1. Execute the workflow.\n2. While it waits (60 s), stop it: **Stop** button in the editor, or **Executions** tab \u2192 the running execution \u2192 **Stop**.\n3. Expected: the execution ends as stopped/cancelled, and **After the wait** never runs.\n4. Run it again and let it finish: **After the wait** shows `finished = true`.",
+        "width": 560,
+        "height": 240
+      },
+      "id": "44913027-d30a-4b34-9c6c-d3010d0f5030",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "c290386b-085b-4c49-84ac-558fc800b516",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "b47f282a-2259-4d21-99c1-b78802353e9d",
+              "name": "started_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "9712eb65-97f4-418a-b8a1-93e37b6c76be",
+      "name": "Before the wait",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "timeInterval",
+        "amount": 60,
+        "unit": "seconds"
+      },
+      "id": "41e387c5-073c-4a46-bab9-05b75d6bc8e7",
+      "name": "Wait 60 s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ],
+      "webhookId": "d74c4f8f-28d6-4354-87c6-7e0c1fbad915"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "6d0d177d-81bb-48d1-889f-5da5fc42b2ac",
+              "name": "finished",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "ca48cd8a-e701-4463-b1cd-bf2c9bb14838",
+              "name": "finished_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "f2a40b6b-3bfe-42d7-a52b-0cb79a345689",
+      "name": "After the wait",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Before the wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Before the wait": {
+      "main": [
+        [
+          {
+            "node": "Wait 60 s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 60 s": {
+      "main": [
+        [
+          {
+            "node": "After the wait",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
