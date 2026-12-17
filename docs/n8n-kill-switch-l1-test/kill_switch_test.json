@@ -1,0 +1,85 @@
+{
+  "name": "kill-switch-test",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Kill switch L1 test\nTemporary test workflow with an **unauthenticated** webhook.\nPublish it, run `paste-into-console.ps1`, then unpublish and **delete** it.",
+        "width": 520,
+        "height": 180
+      },
+      "id": "438599c8-6c25-415f-b9b8-cfbec44162c3",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "kill-switch-test",
+        "authentication": "none",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "69c10fe4-72a7-4921-85b5-b6c4ffd25aee",
+      "name": "Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "7f85898b-7fc6-4698-bd26-83d96edb1661"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "7a9919c3-8923-46d4-b3e3-cd8fe321e4ec",
+              "name": "status",
+              "value": "ok",
+              "type": "string"
+            },
+            {
+              "id": "35d05431-acbf-44d9-b548-9902b69f70a9",
+              "name": "received_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "974d3912-8fe3-470a-9063-f2a4547bcedc",
+      "name": "Respond ok",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook": {
+      "main": [
+        [
+          {
+            "node": "Respond ok",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
