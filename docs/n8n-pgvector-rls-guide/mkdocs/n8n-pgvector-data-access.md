@@ -1,5 +1,8 @@
 # n8n + PostgreSQL/pgvector: how workflows reach their data
 
+!!! tip "Short on time?"
+    Read [requirements, options and restrictions](n8n-data-access-options.md) first.
+
 Illustrated guide to the access design for the use-case database: RAG connection, project onboarding, row-level security (RLS) and data scopes.
 
 !!! info "Status"
@@ -113,7 +116,7 @@ Gates 1 and 2 separate projects. Gate 3 (RLS) is only needed when several roles 
 
 ### Why `search_path`?
 
-The n8n PGVector node lets you choose a table name, collection and column names, but **not a schema** [5]. PostgreSQL resolves unqualified table names through the role's `search_path` [9]. Each project role gets `search_path = its schema, public`, so the same workflow template with table `n8n_vectors` lands in the right drawer for every project, unchanged. The project schema comes first, so tables are found and created there. `public` comes second only so that the `vector` type from the extension is found.
+The n8n PGVector node lets you choose a table name, collection and column names, but has no schema field [5] (on n8n 2.44.5, `schema.table` also works as the table name). PostgreSQL resolves unqualified table names through the role's `search_path` [9]. Each project role gets `search_path = its schema, public`, so the same workflow template with table `n8n_vectors` lands in the right drawer for every project, unchanged. The project schema comes first, so tables are found and created there. `public` comes second only so that the `vector` type from the extension is found.
 
 ## 3. Connecting n8n to the database
 
@@ -433,7 +436,7 @@ Proposal: start with A and design the registry so a principal can also be a pers
 
 - **Option A, granularity:** everyone in the project gets the same access. This meets the requirement only if project membership matches who may see the data. Per-person access needs option B.
 - **Option B, condition:** any user holding the credential could run SQL with the standard Postgres node and claim to be someone else. So the custom node needs **its own credential type** that the standard nodes cannot use. The identity must also be set by a trusted DB function, and the role behind it must not read the tables directly.
-- **Scheduled and webhook runs:** there is no person behind them. They run as the project (A) or as a declared service identity. n8n "end-user credentials" do not cover this today: they are OAuth-only, Enterprise and in preview [4].
+- **Scheduled and webhook runs:** there is no person behind them. They run as the project (A) or as a declared service identity. When a person does start a webhook, n8n "end-user credentials" can identify them if the trigger uses n8n user authentication, but they are OAuth-only, Enterprise and in preview [4].
 
 !!! warning "Residual risks the design does not remove"
     - **Copying:** a reader of shared data can copy it into their own schema. Grants control who reads, not what happens afterwards. Mitigations: classification travels with the data, CI/CD checks and audit logging.
@@ -608,6 +611,8 @@ The rules behind the diagram, from the PostgreSQL documentation [7]:
 | `current_user` inside a `SECURITY DEFINER` function | Evaluated as the function owner, so the filter is wrong | Use `session_user` |
 | No pinned `search_path` in definer functions | The function can be redirected to objects of the same name elsewhere | `SET search_path = kb, pg_temp` |
 | Direct write access to `kb.datasets` or `kb.grants` | A role can grant itself access | Only through owner-checking functions; test "cannot write grants directly" |
+| Free SQL when the caller is a session variable | A user changes the variable with a `SELECT` and reads other people's rows ([demo](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/demo_session_variable_bypass.sql)) | No free SQL; the node's login has no table privileges (§7.7) |
+| Node functions owned by an auditor or maintainer role | The functions inherit that role's policies and return every row | A separate owner role for the functions (§7.7) |
 | Granting `TRUNCATE` | Empties the table regardless of RLS [7] | Never grant it |
 | Views without `security_invoker = true` | The view uses its owner's privileges and policies [28] | Create views with `security_invoker = true` |
 | Project roles in `kb_auditor` or `kb_maintainer` | They see or delete everything | Test "project roles are not auditors/maintainers" |
@@ -620,6 +625,7 @@ The structure is the same when the caller is the person (§6.5, §9):
 - `kb.caller()` reads `app.user`, which the node's functions set for the current transaction only.
 - Principals are user IDs instead of database roles.
 - The node's login role has no table privileges and can only execute `kb.search` and `kb.ingest`.
+- Those two functions belong to their own role, created by the DB team, which is **not** a member of `kb_auditor` or `kb_maintainer`.
 
 See the tested contract in [`kb_node_contract_option_b.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/custom-node-sketch/sql/kb_node_contract_option_b.sql).
 

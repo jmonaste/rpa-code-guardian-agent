@@ -1,5 +1,8 @@
 # n8n + PostgreSQL/pgvector: cómo llegan los flujos a sus datos
 
+!!! tip "¿Poco tiempo?"
+    Lee primero [requisitos, opciones y restricciones](n8n-acceso-datos-opciones.md).
+
 Guía ilustrada del diseño de acceso a la base de datos de casos de uso: conexión para RAG, alta de proyectos, seguridad a nivel de fila (RLS) y ámbitos de datos.
 
 !!! info "Estado"
@@ -113,7 +116,7 @@ Las puertas 1 y 2 separan proyectos. La puerta 3 (RLS) solo hace falta cuando va
 
 ### ¿Por qué `search_path`?
 
-El nodo PGVector de n8n permite elegir nombre de tabla, colección y columnas, pero **no el esquema** [5]. PostgreSQL resuelve los nombres de tabla sin esquema con el `search_path` del rol [9]. Cada rol de proyecto tiene `search_path = su esquema, public`, así que la misma plantilla de flujo con la tabla `n8n_vectors` cae en el cajón correcto de cada proyecto, sin tocarla. El esquema del proyecto va primero, así que las tablas se buscan y se crean ahí. `public` va segundo solo para que se encuentre el tipo `vector` de la extensión.
+El nodo PGVector de n8n permite elegir nombre de tabla, colección y columnas, pero no tiene un campo para el esquema [5] (en n8n 2.44.5, `esquema.tabla` también vale como nombre de tabla). PostgreSQL resuelve los nombres de tabla sin esquema con el `search_path` del rol [9]. Cada rol de proyecto tiene `search_path = su esquema, public`, así que la misma plantilla de flujo con la tabla `n8n_vectors` cae en el cajón correcto de cada proyecto, sin tocarla. El esquema del proyecto va primero, así que las tablas se buscan y se crean ahí. `public` va segundo solo para que se encuentre el tipo `vector` de la extensión.
 
 ## 3. Conectar n8n a la base
 
@@ -433,7 +436,7 @@ Propuesta: empezar por A y diseñar el registro para que un principal pueda ser 
 
 - **Opción A, granularidad:** todos los miembros del proyecto tienen el mismo acceso. Cumple el requisito solo si pertenecer al proyecto equivale a tener permiso sobre los datos. El acceso por persona necesita la opción B.
 - **Opción B, condición:** cualquiera que tenga la credencial podría lanzar SQL con el nodo Postgres estándar y hacerse pasar por otra persona. Por eso el nodo propio necesita **su propio tipo de credencial**, que los nodos estándar no puedan usar. Además, la identidad la tiene que fijar una función de confianza de la base, y el rol que hay detrás no debe poder leer las tablas directamente.
-- **Ejecuciones programadas y webhooks:** no hay ninguna persona detrás. Corren como el proyecto (A) o como una identidad de servicio declarada. Los "end-user credentials" de n8n no cubren esto hoy: solo son para OAuth, de Enterprise y en preview [4].
+- **Ejecuciones programadas y webhooks:** no hay ninguna persona detrás. Corren como el proyecto (A) o como una identidad de servicio declarada. Si una persona lanza el webhook, los "end-user credentials" de n8n pueden identificarla cuando el disparador usa la autenticación de usuarios de n8n, pero solo son para OAuth, de Enterprise y en preview [4].
 
 !!! warning "Riesgos que el diseño no elimina"
     - **Copias:** quien lee datos compartidos puede copiarlos a su propio esquema. Los grants controlan quién lee, no lo que pasa después. Mitigación: la clasificación viaja con los datos, controles en CI/CD y registro de auditoría.
@@ -606,6 +609,8 @@ Las reglas detrás del diagrama, según la documentación de PostgreSQL [7]:
 | Una política sin `WITH CHECK` propio cuando lectura y escritura tienen reglas distintas | Los usuarios escriben filas en datasets que solo deberían leer | Políticas separadas por operación (paso 5); pruebas de carga |
 | Un rol de aplicación con `BYPASSRLS` o superusuario | No se filtra nada | Paso 1; comprobación de salud f |
 | `current_user` dentro de una función `SECURITY DEFINER` | Se evalúa como el propietario de la función y el filtro falla | Usar `session_user` |
+| SQL libre cuando quien llama es una variable de sesión | Un usuario cambia la variable con un `SELECT` y lee filas de otras personas ([demostración](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/sql/demo_session_variable_bypass.sql)) | Sin SQL libre; el login del nodo no tiene permisos sobre tablas (§7.7) |
+| Funciones del nodo cuyo dueño es auditor o mantenedor | Heredan las políticas de ese rol y devuelven todas las filas | Un rol dueño aparte para las funciones (§7.7) |
 | Funciones definer sin `search_path` fijado | Se pueden redirigir a objetos con el mismo nombre en otro sitio | `SET search_path = kb, pg_temp` |
 | Escritura directa en `kb.datasets` o `kb.grants` | Un rol puede darse acceso a sí mismo | Solo mediante funciones que comprueban el propietario; prueba "cannot write grants directly" |
 | Conceder `TRUNCATE` | Vacía la tabla sin pasar por la RLS [7] | No concederlo nunca |
@@ -620,6 +625,7 @@ La estructura es la misma cuando quien llama es la persona (§6.5, §9):
 - `kb.caller()` lee `app.user`, que las funciones del nodo fijan solo para la transacción en curso.
 - Los principales son identificadores de usuario, no roles de la base.
 - El login del nodo no tiene permisos sobre tablas y solo puede ejecutar `kb.search` y `kb.ingest`.
+- Esas dos funciones pertenecen a su propio rol, creado por el equipo de base de datos, que **no** es miembro de `kb_auditor` ni de `kb_maintainer`.
 
 El contrato probado está en [`kb_node_contract_option_b.sql`](https://github.com/jmonaste/rpa-code-guardian-agent/blob/main/docs/n8n-pgvector-rls-guide/custom-node-sketch/sql/kb_node_contract_option_b.sql).
 
