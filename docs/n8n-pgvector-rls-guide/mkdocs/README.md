@@ -7,7 +7,9 @@ The content of the illustrated PDF guide as a single Markdown page, ready to cop
 | [`n8n-pgvector-data-access.md`](n8n-pgvector-data-access.md) | English |
 | [`n8n-pgvector-acceso-datos.md`](n8n-pgvector-acceso-datos.md) | Spanish |
 
-Both pages have the same content and structure. The diagrams are inline Mermaid blocks, so the page has no image files.
+Short versions, to prepare a design decision: [`n8n-data-access-options.md`](n8n-data-access-options.md) (English) and [`n8n-acceso-datos-opciones.md`](n8n-acceso-datos-opciones.md) (Spanish). Copy each one next to its full page, because they link to each other.
+
+The two full pages have the same content and structure. The diagrams are inline Mermaid blocks, so the page has no image files.
 
 ## 1. Copy the page
 
