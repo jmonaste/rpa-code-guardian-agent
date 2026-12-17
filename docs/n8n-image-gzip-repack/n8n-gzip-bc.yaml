@@ -1,0 +1,44 @@
+# BuildConfig: n8n image converted to gzip layers (see Dockerfile and README.md).
+# Binary build: the Dockerfile is uploaded with "oc start-build --from-dir".
+#
+# Placeholders: <registry-host>, <registry-project>, <n8n-version>, <push-secret>
+# Never overwrite an existing tag.
+#
+# Usage:
+#   oc apply --dry-run=server -f n8n-gzip-bc.yaml
+#   oc apply -f n8n-gzip-bc.yaml
+#   oc start-build n8n-gzip --from-dir=<folder with only the Dockerfile>
+#     (follow the logs in the web console)
+#
+# Check after the build (every layer must be gzip, none zstd):
+#   oc image info <registry-host>/<registry-project>/n8nio/n8n:<n8n-version>-gz \
+#     --filter-by-os linux/amd64 -o json   -> layers[].mediaType
+
+apiVersion: build.openshift.io/v1
+kind: BuildConfig
+metadata:
+  name: n8n-gzip
+spec:
+  resources:
+    requests:
+      cpu: 500m
+      memory: 1Gi
+      ephemeral-storage: 10Gi    # the build needs >8Gi (copies the whole image); adjust to the namespace quota
+    limits:
+      cpu: "1"
+      memory: 2Gi
+      ephemeral-storage: 20Gi    # with 8Gi the build pod was evicted (ephemeral storage exceeded)
+  source:
+    type: Binary
+  strategy:
+    type: Docker
+    dockerStrategy:
+      dockerfilePath: Dockerfile
+      pullSecret:
+        name: <push-secret>
+  output:
+    to:
+      kind: DockerImage
+      name: <registry-host>/<registry-project>/n8nio/n8n:<n8n-version>-gz
+    pushSecret:
+      name: <push-secret>
