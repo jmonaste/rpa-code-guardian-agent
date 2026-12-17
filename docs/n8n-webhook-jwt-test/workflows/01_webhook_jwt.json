@@ -1,0 +1,91 @@
+{
+  "name": "JWT test 01 - Authenticated webhook",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## JWT webhook test\n1. Open **Webhook (JWT)** and select your *JWT Auth* credential.\n2. Save.\n3. Click **Listen for test event** (Test URL) or publish the workflow (Production URL).\n4. Run `scripts/Test-WebhookJwt.ps1` with that URL and the same secret.\n\nExpected: 200 only with the valid token. Expired, wrong-signature and missing tokens are rejected and leave no execution.",
+        "width": 520,
+        "height": 260
+      },
+      "id": "7a7eaa59-d749-45a9-a99c-edecaccf5806",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "jwt-test",
+        "authentication": "jwtAuth",
+        "responseMode": "lastNode",
+        "options": {}
+      },
+      "id": "029a32e6-b6ae-45ed-8165-cd9025e93f00",
+      "name": "Webhook (JWT)",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2.1,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "60018ee2-6073-4cbf-897b-fe5c13287be2"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "50bfc4e9-13f8-45d7-8a4c-7657a557e54c",
+              "name": "status",
+              "value": "ok",
+              "type": "string"
+            },
+            {
+              "id": "8e1a119e-57c3-4b40-a461-4410df84b50e",
+              "name": "received_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            },
+            {
+              "id": "efa5fc6f-44df-4d66-8614-7be76dff7d94",
+              "name": "jwt_subject",
+              "value": "={{ $json.jwtPayload ? $json.jwtPayload.sub : 'n/a' }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "7aed7e44-15a9-4fe1-a793-42ed5361dee9",
+      "name": "Build response",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Webhook (JWT)": {
+      "main": [
+        [
+          {
+            "node": "Build response",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

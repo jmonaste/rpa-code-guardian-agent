@@ -1,0 +1,101 @@
+{
+  "name": "JWT test 02 - Chat with login",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Chat Trigger with n8n login\n1. Select the OpenAI-compatible credential on **Chat model** and type the model id.\n2. Publish the workflow (the public chat URL only works on a published workflow).\n3. Open the chat URL in a private browser window: it must ask you to log in.\n4. Log in and send a prompt: it must answer.",
+        "width": 520,
+        "height": 240
+      },
+      "id": "18a0cfbb-39a7-452b-a07c-ddb6782548ff",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -60,
+        -320
+      ]
+    },
+    {
+      "parameters": {
+        "public": true,
+        "mode": "hostedChat",
+        "authentication": "n8nUserAuth",
+        "options": {}
+      },
+      "id": "98144819-8edd-41da-8c19-9269d5756b9f",
+      "name": "Chat (login required)",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "0c7d0643-2b1e-498c-aada-c23178dfabda"
+    },
+    {
+      "parameters": {
+        "options": {
+          "systemMessage": "You are a test assistant. Answer in one short sentence."
+        }
+      },
+      "id": "60702870-30fc-4ec4-8063-46345c9000ff",
+      "name": "Agent",
+      "type": "@n8n/n8n-nodes-langchain.agent",
+      "typeVersion": 3.1,
+      "position": [
+        260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "model": {
+          "__rl": true,
+          "mode": "id",
+          "value": "<chat-model>"
+        },
+        "options": {
+          "temperature": 0
+        }
+      },
+      "id": "31cb7c11-f2e7-44e2-8e26-24229c32511d",
+      "name": "Chat model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatOpenAi",
+      "typeVersion": 1.3,
+      "position": [
+        240,
+        220
+      ]
+    }
+  ],
+  "connections": {
+    "Chat (login required)": {
+      "main": [
+        [
+          {
+            "node": "Agent",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Chat model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Agent",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
