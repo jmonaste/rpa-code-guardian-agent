@@ -1,0 +1,90 @@
+{
+  "name": "error-alert-test",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Error alert\nRuns automatically when a workflow that has this one as its **Error workflow** fails. No need to publish it.\n\nTo send a real alert, add an approved email or chat node after *Build alert*.",
+        "width": 520,
+        "height": 200
+      },
+      "id": "dd67cef5-3693-40ae-afbf-2a1d2cadc5e4",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -300
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "7a104827-401a-4c73-b1db-173ae68f4f13",
+      "name": "Error Trigger",
+      "type": "n8n-nodes-base.errorTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1f6db5d4-5613-4106-b065-c8f8048a8e6f",
+              "name": "alert",
+              "value": "={{ $json.workflow.name }} failed: {{ $json.execution.error.message }}",
+              "type": "string"
+            },
+            {
+              "id": "8e78096e-89b8-4959-a474-bd2d8cc9ff7f",
+              "name": "failed_execution_id",
+              "value": "={{ $json.execution.id }}",
+              "type": "string"
+            },
+            {
+              "id": "c073b572-91dd-4118-9a66-b38f41dcd7b5",
+              "name": "failed_node",
+              "value": "={{ $json.execution.lastNodeExecuted }}",
+              "type": "string"
+            },
+            {
+              "id": "1c6ea35a-9b38-4b59-8fae-0f7645515628",
+              "name": "alerted_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "eb095e13-e92f-48d0-bbaa-ce5ba663dca4",
+      "name": "Build alert",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        260,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Error Trigger": {
+      "main": [
+        [
+          {
+            "node": "Build alert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
