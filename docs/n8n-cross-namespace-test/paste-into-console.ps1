@@ -5,7 +5,7 @@
 #
 # 1. Fill in the namespaces and the deployment name of n8n in VAL.
 # 2. Paste the block. Step A prints the PROD targets (DB host and services) so you can fill in step B.
-# 3. Fill in $targets with host/port pairs and paste step B.
+# 3. Step B reads the DB hosts by itself; adjust the service names in $targets if step A shows others.
 #
 # Reading the result:
 #   OPEN                          -> the connection is possible (not isolated at network level)
@@ -24,16 +24,28 @@ oc get deploy -n $prodNs -o yaml | Select-String 'DB_POSTGRESDB_HOST|DB_POSTGRES
 "PROD services (name, cluster IP, ports):"
 oc get svc -n $prodNs
 ""
-"VAL database host (used as CONTROL):"
-oc get deploy -n $valNs -o yaml | Select-String 'DB_POSTGRESDB_HOST' -Context 0,1 | ForEach-Object { $_.ToString() }
-
 # --- Step B: connection attempts from the VAL pod --------------------------------------
-# One pair per target: 'label','host',port . Service DNS: <service>.<PROD namespace>.svc.cluster.local
+# DB hosts are read from the 'n8n' ConfigMap or Secret that the deployment references.
+function Get-N8nDbHost($ns) {
+  $v = oc get configmap n8n -n $ns -o jsonpath='{.data.DB_POSTGRESDB_HOST}' 2>$null
+  if (-not $v) {
+    $b = oc get secret n8n -n $ns -o jsonpath='{.data.DB_POSTGRESDB_HOST}' 2>$null
+    if ($b) { $v = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($b)) }
+  }
+  $v
+}
+$valDb  = Get-N8nDbHost $valNs
+$prodDb = Get-N8nDbHost $prodNs
+"VAL DB host : $valDb"
+"PROD DB host: $prodDb"
+
+# One entry per target: label, host, port. Adjust the service names to what step A listed.
 $targets = @(
-  @('CONTROL val-db',  '<VAL DB host>',  5432),
-  @('prod-db',         '<PROD DB host>', 5432),
-  @('prod-n8n',        '<prod n8n service>.<PROD namespace>.svc.cluster.local', 5678),
-  @('prod-redis',      '<prod redis service>.<PROD namespace>.svc.cluster.local', 6379)
+  @('CONTROL val-db',   $valDb,  5432),
+  @('prod n8n-db',      $prodDb, 5432),
+  @('prod keycloak-db', "keycloak-db-rw.$prodNs.svc.cluster.local", 5432),
+  @('prod n8n-main',    "n8n-main.$prodNs.svc.cluster.local", 5678),
+  @('prod redis',       "redis.$prodNs.svc.cluster.local", 6379)
 )
 
 $list = ($targets | ForEach-Object { "['" + $_[0] + "','" + $_[1] + "'," + $_[2] + "]" }) -join ','
