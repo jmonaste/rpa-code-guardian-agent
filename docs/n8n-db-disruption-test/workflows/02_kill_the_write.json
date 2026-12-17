@@ -1,0 +1,117 @@
+{
+  "name": "DB disruption 02 - Kill the write",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 02 Kill the write\nRun this while workflow 01 is inside its slow insert. It ends that database session, as if the connection dropped.\n\nUse the **same** Postgres credential as workflow 01.\n\nThe last node lists every run with its row count: the interrupted run must not appear (0 rows).",
+        "width": 560,
+        "height": 220
+      },
+      "id": "14d99775-18eb-4632-bc49-a399dcf91664",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "11b60dd7-7195-4526-a463-da078ba6aefe",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "-- A role can always end its own sessions: no admin rights needed.\nSELECT pid, pg_terminate_backend(pid) AS terminated, now() - query_start AS running_for\nFROM pg_stat_activity\nWHERE usename = current_user\n  AND pid <> pg_backend_pid()\n  AND query LIKE '%/* db_disruption_test */%'\n  AND query NOT LIKE '%pg_stat_activity%';",
+        "options": {}
+      },
+      "id": "43761ac7-95c7-4c06-b434-0cc2ecd725c2",
+      "name": "Terminate the running insert",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        0
+      ],
+      "alwaysOutputData": true
+    },
+    {
+      "parameters": {
+        "amount": 3
+      },
+      "id": "7f2ddfb4-4597-41e2-9300-466a633b1671",
+      "name": "Wait 3 s",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        480,
+        0
+      ],
+      "webhookId": "4ebc7015-5e63-4a7e-8423-0c7c16c418a4"
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT run_id, count(*) AS rows_written, min(created_at) AS first_row, max(created_at) AS last_row\nFROM db_disruption_test\nGROUP BY run_id\nORDER BY max(created_at) DESC;",
+        "options": {}
+      },
+      "id": "b6fe1eb4-5948-41d0-9651-e3b092ad610a",
+      "name": "Rows per run",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        720,
+        0
+      ],
+      "alwaysOutputData": true
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Terminate the running insert",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Terminate the running insert": {
+      "main": [
+        [
+          {
+            "node": "Wait 3 s",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Wait 3 s": {
+      "main": [
+        [
+          {
+            "node": "Rows per run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}

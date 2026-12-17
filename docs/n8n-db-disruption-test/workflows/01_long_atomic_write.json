@@ -1,0 +1,116 @@
+{
+  "name": "DB disruption 01 - Long atomic write",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 01 Long atomic write\n1. Select your Postgres credential on the three Postgres nodes.\n2. Execute. The insert takes about 20 s.\n3. While it runs, execute workflow **02 Kill the write** in another tab.\n\nExpected: this workflow fails with a clear error (connection terminated) and **0 rows** exist for this run. Run it again without interrupting: 200 rows.",
+        "width": 560,
+        "height": 260
+      },
+      "id": "5f4ac5ee-3865-480f-8165-8a43a8c65582",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -360
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "78f94fc9-a107-43f9-9122-b160a3e664a3",
+      "name": "Start",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "CREATE TABLE IF NOT EXISTS db_disruption_test (\n  id         bigserial PRIMARY KEY,\n  run_id     text        NOT NULL,\n  n          int         NOT NULL,\n  created_at timestamptz NOT NULL DEFAULT now()\n);",
+        "options": {}
+      },
+      "id": "019c8389-e515-4d7c-b88b-b2ff9c1e3745",
+      "name": "Create table if missing",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=/* db_disruption_test */\n-- One single statement = one transaction: all 200 rows are committed together or none.\n-- pg_sleep(0.1) per row makes it last about 20 seconds, so it can be interrupted.\nINSERT INTO db_disruption_test (run_id, n)\nSELECT '{{ $execution.id }}', g\nFROM generate_series(1, 200) AS g,\n     LATERAL (SELECT pg_sleep(0.1 + g * 0)) AS s;",
+        "options": {}
+      },
+      "id": "2c3546f9-37ea-42d9-94d7-0bc91087fc63",
+      "name": "Slow atomic insert (200 rows, ~20 s)",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "=SELECT '{{ $execution.id }}' AS run_id, count(*) AS rows_written\nFROM db_disruption_test\nWHERE run_id = '{{ $execution.id }}';",
+        "options": {}
+      },
+      "id": "f20573e1-528b-4f8b-bfdb-277adfb13bd0",
+      "name": "Rows written by this run",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        720,
+        0
+      ]
+    }
+  ],
+  "connections": {
+    "Start": {
+      "main": [
+        [
+          {
+            "node": "Create table if missing",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Create table if missing": {
+      "main": [
+        [
+          {
+            "node": "Slow atomic insert (200 rows, ~20 s)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Slow atomic insert (200 rows, ~20 s)": {
+      "main": [
+        [
+          {
+            "node": "Rows written by this run",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
