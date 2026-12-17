@@ -1,0 +1,25 @@
+# Add to the values file of each environment (e.g. values-<env>.yaml).
+# The list itself is NOT here: it lives in the ConfigMap n8n-node-allowlist,
+# generated from the node registry. This block does not change again.
+#
+# The key that holds extra environment variables depends on your chart
+# (config.extraEnv, main.extraEnv + worker.extraEnv, extraEnv...). Use the one
+# that reaches BOTH the main Deployment and the worker Deployment, and check it
+# with `helm template` (guide, step 3).
+#
+# Remove any old literal NODES_INCLUDE / NODES_EXCLUDE entries (with `value:`)
+# from the same list: two entries with the same name are ambiguous.
+config:
+  extraEnv:
+    - name: NODES_INCLUDE
+      valueFrom:
+        configMapKeyRef:
+          name: n8n-node-allowlist
+          key: NODES_INCLUDE
+          # optional: false (the default) = fail closed. If the ConfigMap is
+          # missing, new pods do not start; running pods keep serving.
+    - name: NODES_EXCLUDE
+      valueFrom:
+        configMapKeyRef:
+          name: n8n-node-allowlist
+          key: NODES_EXCLUDE
