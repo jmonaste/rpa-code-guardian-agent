@@ -1,0 +1,246 @@
+# values.yaml - VAL - official n8n Helm chart 2.1.0 (n8n-io/n8n-hosting), n8n 3.5.6, OpenShift
+# Migrated by hand from the chart 1.x file (n8n 2.44.5). Placeholders in <...>.
+# Baseline: queue mode (main + workers), Redis as queue, PostgreSQL as state.
+# Only overrides of the chart defaults go here. Chart 2.x rejects unknown or
+# retired keys, so "helm template" fails on any leftover 1.x key.
+# Check every change with "helm template" before installing (see steps file).
+
+fullnameOverride: n8n                   # stable resource names (the Route targets the main Service)
+
+# ----- Images (Layer 2 images, mirrored by the platform team into the VAL Harbor project) -----
+image:
+  repository: <val-registry>/n8n
+  tag: "3.5.6-hp2"                      # Layer 2: gzip-repacked n8n + AgentHub custom nodes
+  pullPolicy: IfNotPresent              # pinned tags, fewer pulls when all pods restart
+
+strategy:
+  type: RollingUpdate
+  rollingUpdate:
+    maxSurge: 0
+    maxUnavailable: 1
+
+# ----- Pod labels -----
+podLabels:
+  <route-label-key>: "true"             # same label as the dev pods: lets router traffic reach them
+
+# ----- Queue mode: main + workers, Redis as queue, PostgreSQL as state -----
+queueMode:
+  enabled: true
+  workerReplicaCount: 2
+  workerConcurrency: 10                 # same as n8n's default; kept explicit
+
+# ----- Task runners -----
+# Chart 2.x, queue mode: one sidecar per WORKER pod only. n8n 3 runs every
+# execution on workers, manual ones included, so main runs no runner.
+taskRunners:
+  enabled: true
+  image:
+    repository: <val-registry>/runners
+    tag: "3.5.6-hp2"                    # Layer 2 runner (Python packages from Artifactory)
+    pullPolicy: IfNotPresent
+  authToken:                            # own Secret: the chart reads the token from it
+    existingSecret: n8n-runner-token
+    existingSecretKey: auth-token
+  # nativePythonRunner removed: chart 2.x retired it. The runners image runs JS and Python.
+  # Python/JS allowlists live in this file (env-overrides), not in container env vars.
+  # n8n 3: the JS runner args in this file need "--no-experimental-webstorage".
+  customConfig:
+    enabled: true
+    configMapName: n8n-runner-config
+    configMapKey: n8n-task-runner.json
+  resources:                            # same as the dev runner
+    requests:
+      cpu: 500m
+      memory: 1Gi
+    limits:
+      cpu: 1500m
+      memory: 2Gi
+
+# ----- Resources (dev single pod: requests 2 CPU/2Gi, limits 4 CPU/4Gi) -----
+# Workers run the executions; main serves UI/API/triggers. Check totals with "oc describe quota".
+resources:
+  main:
+    requests:
+      cpu: "1"
+      memory: 1Gi
+    limits:
+      cpu: "2"
+      memory: 2Gi
+  worker:
+    requests:
+      cpu: "1"
+      memory: 2Gi
+    limits:
+      cpu: "2"
+      memory: 4Gi
+
+# ----- External PostgreSQL -----
+# Chart 2.x: database.useExternal is retired; database.type alone chooses the database.
+database:
+  type: postgresdb
+  host: "<db-host>"
+  port: <db-port>
+  database: "<db-name>"
+  schema: public
+  user: "<db-user>"
+  passwordSecret:
+    name: n8n-db-credentials            # same Secret/key naming as dev
+    key: POSTGRES_PASSWORD
+  ssl:
+    enabled: true                       # 1.x set this through env vars; chart 2.x sets them from here
+    rejectUnauthorized: false           # self-signed server certificate (same behaviour as 1.x)
+
+# ----- Redis (approved catalog image, deployed with redis-val.yaml, NOT by this chart) -----
+# Chart 2.x: redis.useExternal is retired; queue mode connects to redis.host.
+redis:
+  enabled: true
+  host: redis                           # Service name from redis-val.yaml
+  port: 6379
+  passwordSecret:
+    name: n8n-redis-password
+    key: password
+
+# ----- Core Secret -----
+# Chart 2.x reads only N8N_ENCRYPTION_KEY from it (the runner token comes from
+# taskRunners.authToken above). N8N_HOST, N8N_PORT and N8N_PROTOCOL are no longer
+# read: the public URL is editor.url below. Delete those keys from the Secret later.
+# Never leave existingSecret empty: otherwise the chart creates its own Secret with a placeholder key.
+secretRefs:
+  existingSecret: n8n-core-secrets
+
+# ----- Enterprise license (same Secret and key as dev) -----
+license:
+  enabled: true
+  existingSecret:
+    name: n8n-license-secret
+    key: N8N_LICENSE_ACTIVATION_KEY
+
+# ----- Public URL (served through the Route created by the platform team) -----
+# Chart 2.x builds n8n's URLs from editor.url. Webhooks follow it (webhook.url not needed).
+editor:
+  url: "<val-url>"
+
+# ----- Execution data pruning (dev keeps 7 days) -----
+executions:
+  pruning:
+    enabled: true
+    maxAge: 168
+
+# ----- OpenShift adaptations -----
+# restricted-v2 SCC assigns UID, GID and fsGroup from the namespace range.
+# Chart 2.x retired "securityContext.enabled: false": drop the pinned 1000 instead.
+# runAsNonRoot and the RuntimeDefault seccomp profile stay, as restricted-v2 expects.
+podSecurityContext:
+  shared:
+    fsGroup: null
+    runAsUser: null
+    runAsGroup: null
+
+# Writable /home/node for the assigned UID. The chart sets N8N_USER_FOLDER=/home/node.
+# Replaces HOME=/tmp and N8N_USER_FOLDER=/tmp/.n8n from 1.x.
+homeEmptyDir:
+  enabled: true
+
+rbac:
+  create: false                         # n8n does not call the Kubernetes API
+
+serviceAccount:
+  create: false
+  name: ""                              # namespace "default" SA, with the Harbor pull secret linked
+  automountServiceAccountToken: false
+
+pdb:
+  enabled: false                        # minAvailable 1 on a single main pod blocks node drains
+
+networkPolicy:
+  enabled: false
+
+ingress:
+  enabled: false                        # the Route is created by the platform team
+
+persistence:
+  enabled: false                        # state lives in PostgreSQL
+
+# ----- Corporate CA: cluster trust bundle injected by OpenShift -----
+# Mounted in main and worker containers. The chart does NOT mount extraVolumes
+# in the task-runner sidecar (same in 1.x).
+extraVolumes:
+  - name: ca-certs-volume
+    configMap:
+      name: corporate-ca-bundle         # labelled config.openshift.io/inject-trusted-cabundle=true
+extraVolumeMounts:
+  - name: ca-certs-volume
+    mountPath: /etc/ssl/corp            # whole folder, no subPath: picks up bundle renewals
+    readOnly: true
+
+config:
+  timezone: UTC
+
+# ----- Environment variables (chart 2.x: one map per component, replaces the extraEnv lists) -----
+# env.shared reaches main and workers, NOT the task-runner sidecar (that is env.taskRunner).
+# A variable the chart already sets fails the render; the error names the key to use instead.
+env:
+  shared:
+    # Writable home for git and other tools under the assigned UID (homeEmptyDir volume)
+    HOME: /home/node
+
+    # Public URL behind the Route (TLS ends at the router; n8n serves HTTP on 5678).
+    # The chart sets this only with ingress/httpRoute, which we do not use.
+    N8N_PROXY_HOPS: "1"
+
+    # Corporate proxy (outbound access from the VAL namespace must be allowed)
+    HTTP_PROXY: "<proxy-url>"
+    HTTPS_PROXY: "<proxy-url>"
+    NO_PROXY: "<no-proxy-list>"
+    no_proxy: "<no-proxy-list>"
+    https_proxy_license_server: "<proxy-url>"
+
+    # Corporate CA: each tool reads its own variable
+    NODE_EXTRA_CA_CERTS: /etc/ssl/corp/ca-bundle.crt   # n8n, HTTP Request node, license server
+    GIT_SSL_CAINFO: /etc/ssl/corp/ca-bundle.crt        # source control (git)
+    SSL_CERT_FILE: /etc/ssl/corp/ca-bundle.crt         # OpenSSL / Python
+    CURL_CA_BUNDLE: /etc/ssl/corp/ca-bundle.crt        # curl
+
+    # Queue mode: binary data in the database (n8n 3 default in queue mode; kept explicit)
+    N8N_DEFAULT_BINARY_DATA_MODE: database
+
+    # Metrics (Grafana dashboard). Only variables documented by n8n.
+    N8N_METRICS: "true"
+    N8N_METRICS_PREFIX: n8n_
+    N8N_METRICS_INCLUDE_QUEUE_METRICS: "true"
+    N8N_METRICS_INCLUDE_SCHEDULER_METRICS: "true"
+    N8N_METRICS_INCLUDE_SYSTEM_TASK_METRICS: "true"
+
+    # Logging (same as dev)
+    N8N_LOG_LEVEL: info
+    N8N_LOG_OUTPUT: console
+
+    # Node allowlist (copy the value unchanged from the 1.x file)
+    NODES_INCLUDE: '<nodes-include-list>'
+    NODES_EXCLUDE: '["n8n-nodes-base.executeCommand", "n8n-nodes-base.localFileTrigger"]'
+
+    # Disable workflow publishing in the n8n instance
+    N8N_SECURITY_POLICY_MANAGED_BY_ENV: "true"
+    N8N_PERSONAL_SPACE_PUBLISHING_ENABLED: "false"
+
+  # Task-runner sidecar (moved from taskRunners.extraEnv)
+  taskRunner:
+    HTTP_PROXY: "<proxy-url>"
+    HTTPS_PROXY: "<proxy-url>"
+    NO_PROXY: "<no-proxy-list>"
+    no_proxy: "<no-proxy-list>"
+    # The CA file below is NOT mounted in the sidecar (see extraVolumes). Check before relying on it.
+    NODE_EXTRA_CA_CERTS: /etc/ssl/corp/ca-bundle.crt
+    SSL_CERT_FILE: /etc/ssl/corp/ca-bundle.crt
+    CURL_CA_BUNDLE: /etc/ssl/corp/ca-bundle.crt
+
+# Not carried over from dev, on purpose:
+#   NODE_TLS_REJECT_UNAUTHORIZED=0, GIT_SSL_NO_VERIFY=true
+#       -> TLS verification stays on; the CA variables above do the job.
+#   N8N_BLOCK_ENV_ACCESS_IN_NODE=false, N8N_BLOCK_RUNNER_ENV_ACCESS=false
+#       -> n8n default (blocked): workflows cannot read the container env vars.
+#   N8N_ENCRYPTION_KEY, N8N_RUNNERS_AUTH_TOKEN in plain text
+#       -> Secrets (secretRefs, taskRunners.authToken).
+#   N8N_RUNNERS_* settings -> generated by the chart.
+#   N8N_METRICS_INCLUDE_WORKFLOW_INFO / _WEBHOOK_METRICS / _WORKFLOW_STATISTICS,
+#   N8N_METRICS_WORKFLOW_STATISTICS_INTERVAL -> not n8n variables, ignored by n8n.

@@ -1,0 +1,41 @@
+diff --git a/charts/n8n/templates/_helpers.tpl b/charts/n8n/templates/_helpers.tpl
+index 06de823..6374ef8 100644
+--- a/charts/n8n/templates/_helpers.tpl
++++ b/charts/n8n/templates/_helpers.tpl
+@@ -212,12 +212,19 @@ pods (queue mode) so both sidecars stay the same.
+   {{- end }}
+   {{- end }}
+   {{- end }}
+-  {{- if .Values.taskRunners.customConfig.enabled }}
++  {{- /* AgentHub local change: the sidecar also mounts extraVolumeMounts, so
++  Code nodes see the corporate CA bundle. Not in the official chart. */}}
++  {{- if or .Values.taskRunners.customConfig.enabled .Values.extraVolumeMounts }}
+   volumeMounts:
++    {{- if .Values.taskRunners.customConfig.enabled }}
+     - name: task-runner-config
+       mountPath: /etc/n8n-task-runners.json
+       subPath: {{ .Values.taskRunners.customConfig.configMapKey }}
+       readOnly: true
++    {{- end }}
++    {{- with .Values.extraVolumeMounts }}
++    {{- toYaml . | nindent 4 }}
++    {{- end }}
+   {{- end }}
+ {{- end -}}
+ 
+diff --git a/charts/n8n/templates/deployment-worker.yaml b/charts/n8n/templates/deployment-worker.yaml
+index c5283a3..9d86c70 100644
+--- a/charts/n8n/templates/deployment-worker.yaml
++++ b/charts/n8n/templates/deployment-worker.yaml
+@@ -16,6 +16,11 @@ spec:
+   replicas: {{ .Values.queueMode.workerReplicaCount }}
+   {{- end }}
+   revisionHistoryLimit: 3
++  {{- /* AgentHub local change: workers follow .Values.strategy, as main does. Not in the official chart. */}}
++  {{- with include "n8n.strategy" . }}
++  strategy:
++    {{- . | nindent 4 }}
++  {{- end }}
+   selector:
+     matchLabels:
+       app.kubernetes.io/name: {{ include "n8n.name" . }}
