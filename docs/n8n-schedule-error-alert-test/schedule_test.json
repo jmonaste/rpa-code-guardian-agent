@@ -1,0 +1,188 @@
+{
+  "name": "schedule-test",
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## Scheduled run + failure alert\n1. Import **error-alert-test** first.\n2. Here: **\u22ef \u2192 Settings \u2192 Error workflow** = error-alert-test. Save and publish.\n3. Let it run 2\u20133 times (every minute).\n4. In **Config**, set `simulate_failure` = true, save and publish again. The next run fails and error-alert-test runs.\n5. Unpublish and delete both workflows.",
+        "width": 600,
+        "height": 260
+      },
+      "id": "2db2a37e-e03c-4690-aa68-083925f7ce94",
+      "name": "Note",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -80,
+        -340
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "minutes",
+              "minutesInterval": 1
+            }
+          ]
+        }
+      },
+      "id": "1eebd1eb-5f53-41df-a157-0d2e4ce6e64c",
+      "name": "Every minute",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "50689f03-d753-419b-8da1-fc5cff03cad9",
+              "name": "simulate_failure",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "0857d174-7e67-4870-9090-ed4ae866b13d",
+              "name": "run_at",
+              "value": "={{ $now.toISO() }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "8890aa6c-9c30-4308-9b34-9aa68c3cb0c0",
+      "name": "Config",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "2f974630-b25b-49a2-9a31-0ff4cfed080f",
+              "leftValue": "={{ $json.simulate_failure }}",
+              "rightValue": "",
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "61dfad2f-0d48-4a38-bf99-7d59e7a5cf8a",
+      "name": "Simulate failure?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        480,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "errorMessage": "Simulated downstream failure"
+      },
+      "id": "b9c80edf-dd3e-4059-b93f-9a10cf85d7f4",
+      "name": "Downstream failure",
+      "type": "n8n-nodes-base.stopAndError",
+      "typeVersion": 1,
+      "position": [
+        720,
+        -100
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "1931da54-bf2d-49ff-9aa9-03cd06417d2a",
+              "name": "status",
+              "value": "ok",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {
+          "includeOtherFields": true
+        }
+      },
+      "id": "ee5837a3-0633-4d05-8c6f-cd0979de649f",
+      "name": "Run OK",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        720,
+        100
+      ]
+    }
+  ],
+  "connections": {
+    "Every minute": {
+      "main": [
+        [
+          {
+            "node": "Config",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config": {
+      "main": [
+        [
+          {
+            "node": "Simulate failure?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Simulate failure?": {
+      "main": [
+        [
+          {
+            "node": "Downstream failure",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Run OK",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "pinData": {},
+  "settings": {
+    "executionOrder": "v1"
+  },
+  "tags": []
+}
