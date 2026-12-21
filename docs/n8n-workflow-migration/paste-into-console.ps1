@@ -29,13 +29,36 @@ Pop-Location
 # oc exec -n $srcNs $srcPod -c n8n -- rm -rf /tmp/n8n-export
 
 # ============================================================
+# BLOCK 1b - Owner of each workflow, read from the source DB (only if Postgres runs in the source namespace)
+# ============================================================
+$pgPod = "<source-postgres-pod>"
+# Check the variable names the Postgres container uses (POSTGRES_* or POSTGRESQL_*); adapt the psql line if needed
+oc exec -n $srcNs $pgPod -- sh -c 'env | grep -E "^POSTGRES(QL)?_(USER|USERNAME|DB|DATABASE)=" '
+$sql = @'
+COPY (
+  SELECT w.id, w.name, w."isArchived" AS archived, w."updatedAt" AS updated, u.email AS owner_email, p.name AS project_name, p.type AS project_type
+  FROM workflow_entity w
+  JOIN shared_workflow sw ON sw."workflowId" = w.id AND sw.role = 'workflow:owner'
+  JOIN project p ON p.id = sw."projectId"
+  LEFT JOIN project_relation pr ON pr."projectId" = p.id AND pr.role = 'project:personalOwner'
+  LEFT JOIN "user" u ON u.id = pr."userId"
+  ORDER BY u.email, w.name
+) TO STDOUT WITH CSV HEADER
+'@
+$sql | oc exec -i -n $srcNs $pgPod -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q' | Out-File "$work\owners.csv" -Encoding utf8
+"Rows in owners.csv: " + (Import-Csv "$work\owners.csv").Count
+
+# ============================================================
 # BLOCK 2 - Mapping file: fill in the target project of each workflow
 # ============================================================
+$owners = @{}
+if (Test-Path "$work\owners.csv") { Import-Csv "$work\owners.csv" | ForEach-Object { $owners[$_.id] = $_ } }
 Get-ChildItem "$work\export\wf" -Filter *.json | ForEach-Object {
   $w = Get-Content $_.FullName -Raw | ConvertFrom-Json
-  [pscustomobject]@{ id = $w.id; name = $w.name; owner_email = ""; target_project_id = "" }
-} | Sort-Object name | Export-Csv "$work\mapping.csv" -NoTypeInformation -Encoding UTF8
-"Open $work\mapping.csv, fill owner_email and target_project_id (leave target_project_id empty to skip a workflow)."
+  $o = $owners[$w.id]
+  [pscustomobject]@{ id = $w.id; name = $w.name; owner_email = $o.owner_email; archived = $o.archived; updated = $o.updated; target_project_id = "" }
+} | Sort-Object owner_email, name | Export-Csv "$work\mapping.csv" -NoTypeInformation -Encoding UTF8
+"Open $work\mapping.csv, check owner_email and fill target_project_id (leave target_project_id empty to skip a workflow)."
 # The project id is in the browser URL when you open the project in the target instance: .../projects/<id>/workflows
 
 # ============================================================
