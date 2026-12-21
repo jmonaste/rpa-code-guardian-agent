@@ -1,0 +1,146 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>n8n migration notice (memo style)</title>
+<!--
+  Alternative design: editorial memo / spec sheet.
+  Placeholders: {{FIRST_NAME}}, {{WORKFLOW_NAME}}, {{STATUS}}, {{PROBLEM}}, {{DESCRIPTION}},
+  {{NODES}}, {{SENDER_NAME}}, {{SENDER_TITLE}}, {{SENDER_TEAM}}, {{SENDER_EMAIL}}.
+  Logo: n8n-logo.png next to this file (or use the -embedded-logo version).
+  For several affected workflows, repeat the block between IMPACT-START and IMPACT-END.
+-->
+</head>
+<body style="margin:0;padding:0;background-color:#e9e4d8;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#e9e4d8;">
+  <tr>
+    <td align="center" style="padding:36px 16px;">
+      <!--[if mso]><table role="presentation" width="560" cellpadding="0" cellspacing="0" border="0"><tr><td><![endif]-->
+      <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:560px;background-color:#fbf9f4;color:#1a1a1a;font-family:Georgia,'Times New Roman',serif;border-top:6px solid #1a1a1a;">
+
+        <!-- Masthead -->
+        <tr>
+          <td style="padding:22px 34px 0 34px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="middle"><img src="n8n-logo.png" alt="n8n" width="84" style="display:block;border:0;width:84px;height:auto;"></td>
+                <td valign="middle" align="right" style="font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:1px;color:#6d6659;text-transform:uppercase;">Migration notice &middot; DEV/TEST &rarr; VAL</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr><td style="padding:16px 34px 0 34px;"><div style="border-top:1px solid #1a1a1a;font-size:0;line-height:0;">&nbsp;</div></td></tr>
+
+        <!-- Headline -->
+        <tr>
+          <td style="padding:22px 34px 6px 34px;">
+            <h1 style="margin:0;font-size:27px;line-height:1.2;font-weight:normal;color:#1a1a1a;">Your workflow needs an update before it moves to&nbsp;VAL</h1>
+          </td>
+        </tr>
+        <tr>
+          <td style="padding:14px 34px 4px 34px;font-size:15px;line-height:1.65;color:#2e2b26;">
+            <p style="margin:0 0 12px 0;">{{FIRST_NAME}},</p>
+            <p style="margin:0;">We ran a migration analysis ahead of the move from the DEV/TEST environment to VALIDATION. Some deprecated nodes are removed in the new version, and one of your workflows uses them. Here is what we found.</p>
+          </td>
+        </tr>
+
+        <!-- IMPACT-START -->
+        <tr>
+          <td style="padding:22px 34px 4px 34px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td style="background-color:#1a1a1a;color:#fbf9f4;padding:9px 14px;font-family:Consolas,'Courier New',monospace;font-size:12px;letter-spacing:1px;text-transform:uppercase;">
+                  <span style="color:#f2b33d;">&#9679;</span>&nbsp; {{STATUS}}
+                </td>
+              </tr>
+              <tr>
+                <td style="border:1px solid #1a1a1a;border-top:0;padding:4px 14px 8px 14px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+                    <tr>
+                      <td width="118" valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:0.8px;color:#6d6659;text-transform:uppercase;">Workflow</td>
+                      <td valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-size:15px;font-weight:bold;">{{WORKFLOW_NAME}}</td>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:0.8px;color:#6d6659;text-transform:uppercase;">Problem</td>
+                      <td valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-size:14px;line-height:1.5;">{{PROBLEM}}</td>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:0.8px;color:#6d6659;text-transform:uppercase;">Why</td>
+                      <td valign="top" style="padding:10px 0;border-bottom:1px dotted #b9b2a3;font-size:14px;line-height:1.5;color:#2e2b26;">{{DESCRIPTION}}</td>
+                    </tr>
+                    <tr>
+                      <td valign="top" style="padding:10px 0;font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:0.8px;color:#6d6659;text-transform:uppercase;">Update</td>
+                      <td valign="top" style="padding:10px 0;font-family:Consolas,'Courier New',monospace;font-size:13px;">{{NODES}}</td>
+                    </tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <!-- IMPACT-END -->
+
+        <!-- Steps as three columns -->
+        <tr>
+          <td style="padding:30px 34px 4px 34px;">
+            <div style="font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:1px;color:#6d6659;text-transform:uppercase;padding-bottom:10px;border-bottom:1px solid #1a1a1a;">What happens next</div>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td width="33%" valign="top" style="padding:14px 12px 0 0;">
+                  <div style="font-size:30px;line-height:1;color:#c9c1b0;">01</div>
+                  <div style="font-size:14px;font-weight:bold;padding:8px 0 4px 0;">We migrate</div>
+                  <div style="font-size:13px;line-height:1.5;color:#4a463e;">Your workflows are moved into the VAL environment for you.</div>
+                </td>
+                <td width="33%" valign="top" style="padding:14px 12px 0 12px;border-left:1px solid #d8d1c2;">
+                  <div style="font-size:30px;line-height:1;color:#c9c1b0;">02</div>
+                  <div style="font-size:14px;font-weight:bold;padding:8px 0 4px 0;">You onboard</div>
+                  <div style="font-size:13px;line-height:1.5;color:#4a463e;">A separate email brings the instructions and the mandatory checklist.</div>
+                </td>
+                <td width="33%" valign="top" style="padding:14px 0 0 12px;border-left:1px solid #d8d1c2;">
+                  <div style="font-size:30px;line-height:1;color:#c9c1b0;">03</div>
+                  <div style="font-size:14px;font-weight:bold;padding:8px 0 4px 0;">You update</div>
+                  <div style="font-size:13px;line-height:1.5;color:#4a463e;">In VAL, update the listed nodes to their latest versions.</div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Margin note -->
+        <tr>
+          <td style="padding:28px 34px 4px 34px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td style="border-left:2px solid #f2b33d;padding:2px 0 2px 14px;font-size:15px;line-height:1.55;font-style:italic;color:#2e2b26;">
+                  Nothing to do in DEV/TEST right now. Leave your workflows as they are; the changes happen once you work in VAL.
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Sign-off -->
+        <tr>
+          <td style="padding:28px 34px 30px 34px;font-size:15px;line-height:1.55;color:#2e2b26;">
+            <p style="margin:0 0 18px 0;">Thank you for helping us make the move a smooth one.</p>
+            <div style="font-size:17px;color:#1a1a1a;">{{SENDER_NAME}}</div>
+            <div style="font-family:Consolas,'Courier New',monospace;font-size:11px;letter-spacing:0.8px;color:#6d6659;text-transform:uppercase;padding-top:4px;">{{SENDER_TITLE}}</div>
+            <div style="font-size:13px;color:#6d6659;padding-top:2px;">{{SENDER_TEAM}} &middot; <a href="mailto:{{SENDER_EMAIL}}" style="color:#1a1a1a;">{{SENDER_EMAIL}}</a></div>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="padding:0 34px 24px 34px;">
+            <div style="border-top:1px solid #1a1a1a;padding-top:10px;font-family:Consolas,'Courier New',monospace;font-size:10px;letter-spacing:0.8px;color:#8b8475;text-transform:uppercase;">You receive this because you own workflows in n8n DEV/TEST.</div>
+          </td>
+        </tr>
+
+      </table>
+      <!--[if mso]></td></tr></table><![endif]-->
+    </td>
+  </tr>
+</table>
+</body>
+</html>
