@@ -1,6 +1,6 @@
 # n8n 3.5.6 upgrade: VAL values for Helm chart 2.1.0
 
-`values-val.yaml` is the VAL values file migrated by hand from chart 1.x (n8n 2.44.5) to chart 2.1.0 (n8n 3.5.6). It passes the chart 2.1.0 values schema. Run `helm template` against the chart before installing.
+`values-target.yaml` is the target values file migrated by hand from chart 1.x (n8n 2.44.5) to chart 2.1.0 (n8n 3.5.6). It passes the chart 2.1.0 values schema. Run `helm template` against the chart before installing.
 
 Use chart **2.1.0**, not 2.0.0: 2.1.0 adds `homeEmptyDir`, which OpenShift needs for the assigned UID.
 
