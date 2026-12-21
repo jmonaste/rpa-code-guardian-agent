@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>n8n migration notice</title>
+<!--
+  Email template: notice to DEV/TEST users whose workflows are affected by the move to VAL.
+  Placeholders: {{FIRST_NAME}}, {{WORKFLOW_NAME}}, {{STATUS}}, {{PROBLEM}}, {{DESCRIPTION}},
+  {{NODES}}, {{LOGO_URL}}, {{SENDER_NAME}}, {{SENDER_TITLE}}, {{SENDER_TEAM}}, {{SENDER_EMAIL}}.
+  For several affected workflows, repeat the block between IMPACT-START and IMPACT-END.
+  Table layout and inline styles so it renders in Outlook and Gmail.
+-->
+</head>
+<body style="margin:0;padding:0;background-color:#f4f4f7;">
+<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#f4f4f7;">
+  <tr>
+    <td align="center" style="padding:24px 12px;">
+      <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width:600px;max-width:600px;background-color:#ffffff;border-radius:8px;overflow:hidden;font-family:Segoe UI,Arial,Helvetica,sans-serif;color:#2b2b3a;">
+
+        <!-- Header -->
+        <tr>
+          <td style="background-color:#1f1f33;padding:20px 28px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
+              <tr>
+                <td valign="middle" style="width:110px;">
+                  <img src="{{LOGO_URL}}" alt="n8n" width="90" style="display:block;border:0;width:90px;height:auto;color:#ffffff;font-size:22px;font-weight:bold;">
+                </td>
+                <td valign="middle" align="right" style="color:#c9c9d6;font-size:13px;">
+                  Platform migration notice
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <tr><td style="background-color:#ea4b71;height:4px;line-height:4px;font-size:0;">&nbsp;</td></tr>
+
+        <!-- Intro -->
+        <tr>
+          <td style="padding:28px 28px 8px 28px;font-size:15px;line-height:1.55;">
+            <p style="margin:0 0 14px 0;">Dear {{FIRST_NAME}},</p>
+            <p style="margin:0 0 14px 0;">As part of our transition to the new n8n platform, we have run a migration analysis to prepare the move from the <strong>DEV/TEST</strong> environment to the <strong>VALIDATION (VAL)</strong> environment.</p>
+            <p style="margin:0 0 6px 0;">The report shows that some of your workflows are <strong>at risk</strong> because deprecated nodes are removed in the new version. Once they are migrated to VAL, you will need to update them so they keep working.</p>
+          </td>
+        </tr>
+
+        <!-- IMPACT-START -->
+        <tr>
+          <td style="padding:14px 28px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#fdf2f5;border-left:4px solid #ea4b71;border-radius:4px;">
+              <tr>
+                <td style="padding:16px 18px 6px 18px;font-size:13px;font-weight:bold;letter-spacing:0.5px;color:#c2185b;text-transform:uppercase;">
+                  &#9888; Identified impact
+                </td>
+              </tr>
+              <tr>
+                <td style="padding:0 18px 16px 18px;">
+                  <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;line-height:1.45;">
+                    <tr><td width="120" style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Environment</td><td style="padding:5px 0;">DEV/TEST</td></tr>
+                    <tr><td style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Workflow</td><td style="padding:5px 0;font-weight:bold;">{{WORKFLOW_NAME}}</td></tr>
+                    <tr><td style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Status</td><td style="padding:5px 0;"><span style="background-color:#c62828;color:#ffffff;padding:2px 8px;border-radius:10px;font-size:12px;font-weight:bold;">{{STATUS}}</span></td></tr>
+                    <tr><td style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Problem</td><td style="padding:5px 0;">{{PROBLEM}}</td></tr>
+                    <tr><td style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Description</td><td style="padding:5px 0;">{{DESCRIPTION}}</td></tr>
+                    <tr><td style="padding:5px 0;color:#6b6b7b;vertical-align:top;">Nodes to update</td><td style="padding:5px 0;font-family:Consolas,Courier New,monospace;font-size:13px;">{{NODES}}</td></tr>
+                  </table>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+        <!-- IMPACT-END -->
+
+        <!-- Next steps -->
+        <tr>
+          <td style="padding:16px 28px 4px 28px;font-size:15px;line-height:1.55;">
+            <h2 style="margin:0 0 10px 0;font-size:17px;color:#1f1f33;">What happens next?</h2>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;line-height:1.5;">
+              <tr>
+                <td width="34" valign="top" style="padding:6px 0;"><span style="display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:11px;background-color:#ea4b71;color:#ffffff;font-size:12px;font-weight:bold;">1</span></td>
+                <td style="padding:6px 0;"><strong>Migration to VAL:</strong> we will migrate your workflows into the new VAL environment.</td>
+              </tr>
+              <tr>
+                <td valign="top" style="padding:6px 0;"><span style="display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:11px;background-color:#ea4b71;color:#ffffff;font-size:12px;font-weight:bold;">2</span></td>
+                <td style="padding:6px 0;"><strong>Onboarding:</strong> you will shortly receive a separate email with the instructions and the mandatory checklist to access VAL.</td>
+              </tr>
+              <tr>
+                <td valign="top" style="padding:6px 0;"><span style="display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:11px;background-color:#ea4b71;color:#ffffff;font-size:12px;font-weight:bold;">3</span></td>
+                <td style="padding:6px 0;"><strong>Action in VAL:</strong> once you have access, update the nodes listed above to their latest versions to restore functionality.</td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- No action now -->
+        <tr>
+          <td style="padding:16px 28px 8px 28px;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color:#eef7f0;border-radius:4px;">
+              <tr>
+                <td style="padding:14px 18px;font-size:14px;line-height:1.5;">
+                  <strong style="color:#2e7d32;">Do I need to do anything in DEV/TEST now?</strong><br>
+                  No. The changes should be made once you are working in VAL.
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <tr>
+          <td style="padding:16px 28px 8px 28px;font-size:15px;line-height:1.55;">
+            Thank you for your cooperation in making the transition to the new platform a smooth one.
+          </td>
+        </tr>
+
+        <!-- Signature -->
+        <tr>
+          <td style="padding:14px 28px 26px 28px;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="font-size:14px;line-height:1.45;">
+              <tr><td style="padding-bottom:8px;color:#6b6b7b;">Best regards,</td></tr>
+              <tr>
+                <td style="border-left:3px solid #ea4b71;padding-left:12px;">
+                  <div style="font-size:15px;font-weight:bold;color:#1f1f33;">{{SENDER_NAME}}</div>
+                  <div style="color:#ea4b71;font-weight:bold;">{{SENDER_TITLE}}</div>
+                  <div style="color:#6b6b7b;">{{SENDER_TEAM}}</div>
+                  <div><a href="mailto:{{SENDER_EMAIL}}" style="color:#1f1f33;">{{SENDER_EMAIL}}</a></div>
+                </td>
+              </tr>
+            </table>
+          </td>
+        </tr>
+
+        <!-- Footer -->
+        <tr>
+          <td style="background-color:#f4f4f7;padding:14px 28px;font-size:12px;color:#8a8a99;line-height:1.4;">
+            You are receiving this email because you have workflows in the n8n DEV/TEST environment.
+          </td>
+        </tr>
+
+      </table>
+    </td>
+  </tr>
+</table>
+</body>
+</html>
