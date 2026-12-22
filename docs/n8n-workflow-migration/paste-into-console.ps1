@@ -33,7 +33,8 @@ Pop-Location
 # ============================================================
 $pgPod = "<source-postgres-pod>"
 # Check the variable names the Postgres container uses (POSTGRES_* or POSTGRESQL_*); adapt the psql line if needed
-oc exec -n $srcNs $pgPod -- sh -c 'env | grep -E "^POSTGRES(QL)?_(USER|USERNAME|DB|DATABASE)=" '
+# (No double quotes inside sh -c: Windows PowerShell 5.1 strips them when it calls oc.)
+oc exec -n $srcNs $pgPod -- env | Select-String '^POSTGRES(QL)?_(USER|USERNAME|DB|DATABASE)='
 $sql = @'
 COPY (
   SELECT w.id, w.name, w."isArchived" AS archived, w."updatedAt" AS updated, u.email AS owner_email, p.name AS project_name, p.type AS project_type
@@ -45,7 +46,7 @@ COPY (
   ORDER BY u.email, w.name
 ) TO STDOUT WITH CSV HEADER
 '@
-$sql | oc exec -i -n $srcNs $pgPod -- sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -h 127.0.0.1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -q' | Out-File "$work\owners.csv" -Encoding utf8
+$sql | oc exec -i -n $srcNs $pgPod -- sh -c 'PGPASSWORD=$POSTGRES_PASSWORD psql -h 127.0.0.1 -U $POSTGRES_USER -d $POSTGRES_DB -q' | Out-File "$work\owners.csv" -Encoding utf8
 "Rows in owners.csv: " + (Import-Csv "$work\owners.csv").Count
 
 # ============================================================
